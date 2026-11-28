@@ -148,9 +148,9 @@ def select_tests(repo, changed, root):
                 picked.add(f)
             continue
         if name == "conftest":
-            picked.update(t for t in tests if str(Path(t).parent) == str(Path(f).parent))
+            picked.update(t for t in tests if Path(t).parent.is_relative_to(Path(f).parent))
             continue
-        mod = f[:-3].replace("/", ".").removesuffix(".__init__")
+        mod = f[:-3].replace("/", ".").removesuffix(".__init__").removeprefix("src.")  # ponytail: only the src/ layout; add more roots when a repo needs them
         parent, _, leaf = mod.rpartition(".")
         pats.append(re.compile(rf"\b{re.escape(mod)}\b(?!\.)"))  # a package change selects tests importing the package itself, not every submodule
         if parent:
@@ -252,7 +252,7 @@ def main():
         b = base.get(k)
         base_sigs = set(b["sigs"] or unparsed) if b and b["rc"] else set()
         for sig in r["sigs"] or unparsed:
-            is_new = not a.base or sig not in base_sigs
+            is_new = not a.base or not r["sigs"] or sig not in base_sigs  # unparsed output can't be matched to the base
             new_total += is_new
             print(f"   {'NEW' if is_new else 'BASELINE'}: {sig}")
     fixed = sorted({s for k in base for s in base[k].get("sigs", [])} - {s for k in head for s in head[k]["sigs"]})

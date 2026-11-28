@@ -99,6 +99,12 @@ def main():
     spec = importlib.util.spec_from_file_location("checks", BIN / "checks.py")
     checks_mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(checks_mod)
+    sel = Path(tempfile.mkdtemp())
+    for f, body in {"tests/unit/api/test_routes.py": "from pkg.util import X\n", "tests/unit/test_other.py": "",
+                    "src/pkg/util.py": "X = 1\n"}.items():
+        (sel / f).parent.mkdir(parents=True, exist_ok=True); (sel / f).write_text(body)
+    assert checks_mod.select_tests(sel, ["src/pkg/util.py"], "tests/unit") == ["tests/unit/api/test_routes.py"]
+    assert len(checks_mod.select_tests(sel, ["tests/conftest.py"], "tests/unit")) == 2
     assert checks_mod.signatures("src/a.ts(12,5): error TS2322: Type x.\n\nsrc/b.tsx\n  3:1  error  Bad thing  no-any\n"
                                  "  4:1  warning  Meh  semi\n\nFAIL  src/a.test.ts > util > adds\n") == {
         "src/a.ts: TS2322: Type x.", "src/b.tsx: Bad thing [no-any]", "FAIL src/a.test.ts > util > adds"}

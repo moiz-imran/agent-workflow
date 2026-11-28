@@ -316,6 +316,14 @@ def ledger_problem(text, tree):
     return None
 
 
+def has_receipt(tree, origin):
+    """A CLEAN receipt for this tree, written in the same repository."""
+    try:
+        return origin_key(json.loads((RECEIPTS / tree).read_text()).get("repo") or "") == origin_key(origin)  # ssh and https URLs match
+    except (OSError, ValueError):
+        return False
+
+
 def receipt(ticket):
     tree = working_tree(os.getcwd())
     # Origin name, not the checkout folder: worktrees get their own folder names.
@@ -348,7 +356,7 @@ def problem(cwd, skip, command):
         archive()
     except OSError:
         pass
-    if (RECEIPTS / tree).exists():
+    if has_receipt(tree, origin):
         return None
     try:
         if is_release_pick(cwd):
@@ -586,8 +594,15 @@ def selftest():
     assert orca_briefs("echo orca orchestration send --body x", "/w") == []
     assert "Checkout:" in dispatch_problem(orca_briefs(f"orca orchestration worker-start --spec-file {tmp}/brief.md", "/w")[0])
     assert "Checkout:" in dispatch_problem("Run $review-loop round 3 for ABC-1")
-    global ROOT
-    ROOT, real = Path(tempfile.mkdtemp()), ROOT  # keep the override line out of the real log
+    global ROOT, RECEIPTS
+    ROOT, real = Path(tempfile.mkdtemp()), ROOT
+    RECEIPTS, real_receipts = ROOT / "receipts", RECEIPTS
+    RECEIPTS.mkdir()
+    (RECEIPTS / "t1").write_text(json.dumps({"repo": "git@github.com:Client/app.git"}))
+    assert has_receipt("t1", "git@github.com:Client/app.git")
+    assert has_receipt("t1", "https://github.com/Client/app")
+    assert not has_receipt("t1", "git@github.com:Client/fork.git") and not has_receipt("t2", "x")
+    RECEIPTS = real_receipts  # keep the override line out of the real log
     assert dispatch_problem("Run review-loop\nGate skip: user said so") is None
     # archive: files by the recorded origin, else where the ticket was archived before, else unsorted.
     SCRATCH, scratch = ROOT / "tmp", SCRATCH
