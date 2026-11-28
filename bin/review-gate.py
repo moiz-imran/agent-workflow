@@ -1,40 +1,71 @@
 #!/usr/bin/env python3
-"""Block `git push` and `gh pr create` until the exact code has passed the review loop.
+"""Workflow gates, run as a PreToolUse hook (JSON on stdin) in Claude Code and Codex.
 
-No arguments: Claude Code PreToolUse hook on Bash (JSON on stdin).
+Repos are gated by gates.toml (next to this script): those matching gate_origins, minus any it ignores.
+No arguments: the hook. It blocks
+  - a push or PR creation unless the exact code has a CLEAN review receipt;
+  - a full pytest run (no test file named): checks.py runs the tests that
+    touch the change and CI runs the rest. PYTEST_GATE_SKIP="<user's reason>" overrides;
+  - a review brief (delegate_task, t3_thread_send, or an `orca` command's --spec/--body/--prompt
+    text or file, naming a review_skills entry) unless
+    `ticket.py ready` passes for every `Checkout:` line. The brief needs `Ticket: <ticket>`,
+    one `Checkout: <path>` per repo, and `Final: yes` for the final review. A
+    `Gate skip: <user's reason>` line overrides.
 receipt --ticket T: record the current working tree as CLEAN (run by the review controller).
-guide --ticket T: render <scratch>/T/review-guide.json + the diff into review.html and pr.md,
-                  and keep a copy of the ticket's evidence outside /tmp.
+archive: copy ticket scratch folders to ~/agent-workflow/clients/<origin owner>/tickets/ and
+         rebuild each client's outcomes.csv and the combined ~/agent-workflow/outcomes.csv.
+guide --ticket T: render /tmp/T/review-guide.json + the diff into review.html and pr.md.
 test: run the parser self-check.
 
-Opt a repository in with `git config review-gate.enabled true`. Other repositories are never blocked.
-
-Limits, on purpose:
-- It reads the literal command. It follows `cd`, `git -C` and leading VAR=value, but a push
-  inside a script, alias, subshell or another tool is not seen.
-- It checks the tree of HEAD in the checkout being pushed, not every commit or ref sent.
-- Receipts are local files. This keeps an honest agent on the process; it is not tamper-proof.
+ponytail: follows `cd` and `git -C`; a push or pytest hidden in a script, subshell, `env`/`timeout`
+wrapper or make target is not seen. The brief lines are trusted: leaving out `Final: yes` runs the
+non-final check.
 """
-import contextlib
-import hashlib
 import json
+import shutil
 import os
 import re
 import shlex
-import shutil
 import subprocess
 import sys
 import tempfile
 import time
-import webbrowser
+import tomllib
+from fnmatch import fnmatch
 from pathlib import Path
 
-STATE = Path(os.environ.get("AGENT_WORKFLOW_HOME", Path.home() / ".agent-workflow"))
-SCRATCH = Path(os.environ.get("AGENT_WORKFLOW_SCRATCH", "/tmp"))
-RECEIPTS = STATE / "receipts"
-EVIDENCE = STATE / "evidence"
-TICKET = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}")
-DECISION = re.compile(r"[DF]\d{1,4}")
+HERE = Path(__file__).resolve().parent
+ROOT = Path.home() / "agent-workflow"
+SCRATCH = Path("/tmp").resolve()
+RECEIPTS = SCRATCH / "agent-review-receipts"
+_cfg = HERE / "gates.toml"
+CONFIG = tomllib.loads(_cfg.read_text()) if _cfg.exists() else {}
+TICKET_DIR = re.compile(CONFIG.get("ticket", r"^[A-Z][A-Z0-9]+-\d+$"))
+REVIEW_SKILLS = CONFIG.get("review_skills", ["review-loop"])
+
+
+def origin_key(url):
+    """'git@github.com:Org/Repo.git' or 'https://github.com/Org/Repo' -> 'github.com/org/repo'."""
+    m = re.search(r"^(?:\w+://)?(?:[^@/]+@)?([^/:]+)[:/](.+?)(?:\.git)?/*$", url.strip())
+    return f"{m[1]}/{m[2]}".lower() if m else url.strip().lower()
+
+
+def owner(url):
+    return origin_key(url).split("/")[1] if "/" in origin_key(url) else "unsorted"
+
+
+def gated(top, origin):
+    """True when the origin matches gate_origins (if set) and gates.toml doesn't ignore the checkout or origin."""
+    key, paths = origin_key(origin), {top, os.path.realpath(top)}
+    only = CONFIG.get("gate_origins")
+    if only is not None and not any(fnmatch(key, pat.lower()) for pat in only):
+        return False
+    if any(fnmatch(key, pat.lower()) for pat in CONFIG.get("ignore_origins", [])):
+        return False
+    return not any(fnmatch(p, os.path.expanduser(pat)) or fnmatch(p, os.path.realpath(os.path.expanduser(pat)))
+                   for pat in CONFIG.get("ignore_paths", []) for p in paths)
+HEADER = ("date,ticket,repo,round,snapshot,blocking,should_fix,accepted,rejected,"
+          "repair_regressions,status,human_changes_requested,human_bugs_found\n")
 
 
 def git(cwd, *args, env=None):
@@ -42,44 +73,23 @@ def git(cwd, *args, env=None):
                           check=True, env=env).stdout.strip()
 
 
-@contextlib.contextmanager
-def snapshot_index(cwd):
-    """Env for git commands against a throwaway index holding the whole working copy.
-
-    Untracked files are included; the real index is never touched.
-    """
+def working_tree(cwd):
+    """Tree hash of the working copy, without touching the real index."""
     with tempfile.TemporaryDirectory() as d:
-        env = {**os.environ, "GIT_INDEX_FILE": str(Path(d) / "index"), "GIT_LITERAL_PATHSPECS": "1"}
+        env = {**os.environ, "GIT_INDEX_FILE": str(Path(d) / "index")}
         git(cwd, "read-tree", "HEAD", env=env)
         git(cwd, "add", "-A", env=env)
-        yield env
-
-
-def working_tree(cwd):
-    with snapshot_index(cwd) as env:
         return git(cwd, "write-tree", env=env)
 
 
-def repo_id(cwd):
-    try:
-        return git(cwd, "remote", "get-url", "origin")
-    except subprocess.CalledProcessError:
-        return git(cwd, "rev-parse", "--show-toplevel")
-
-
-def receipt_path(repo, tree):
-    # Bound to the repository as well as the tree, so the same files in another repo don't pass.
-    return RECEIPTS / hashlib.sha256(f"{repo}\n{tree}".encode()).hexdigest()
-
-
-def gated_operations(command, cwd):
-    """Return (cwd, skip_reason) for each push or PR creation in a shell command."""
+def commands(command, cwd):
+    """Yield (cwd, argv, env prefix) for each simple command in a shell line, following `cd`."""
     lex = shlex.shlex(command, posix=True, punctuation_chars=";&|\n")
     lex.whitespace, lex.whitespace_split = " \t\r", True
     try:
         tokens = list(lex)
     except ValueError:
-        return []  # unbalanced quotes: the shell would reject it too
+        return []
     segments, current = [], []
     for token in tokens:
         if token and set(token) <= set(";&|\n"):
@@ -88,18 +98,23 @@ def gated_operations(command, cwd):
         else:
             current.append(token)
     segments.append(current)
-
-    found = []
     for argv in segments:
-        skip = ""
+        env = {}
         while argv and re.match(r"^[A-Za-z_]\w*=", argv[0]):
             name, _, value = argv.pop(0).partition("=")
-            skip = value if name == "REVIEW_GATE_SKIP" else skip
-        if not argv:
-            continue
-        if argv[0] == "cd" and len(argv) > 1:
+            env[name] = value
+        if argv and argv[0] == "cd" and len(argv) > 1:
             cwd = os.path.join(cwd, os.path.expanduser(argv[1]))
-        elif argv[0] == "gh" and argv[1:3] == ["pr", "create"]:
+        elif argv:
+            yield cwd, argv, env
+
+
+def gated_operations(command, cwd):
+    """Return (cwd, skip_reason) for each push or PR creation in a shell command."""
+    found = []
+    for cwd, argv, env in commands(command, cwd):
+        skip = env.get("REVIEW_GATE_SKIP", "")
+        if argv[0] == "gh" and argv[1:3] == ["pr", "create"]:
             found.append((cwd, skip))
         elif argv[0] == "git":
             at, here = 1, cwd
@@ -116,96 +131,278 @@ def gated_operations(command, cwd):
     return found
 
 
+PYTEST_VALUE_FLAGS = {"-k", "-m", "-n", "-p", "-c", "-o", "-W", "--dist", "--rootdir", "--deselect", "--ignore",
+                      "--ignore-glob", "--maxfail", "--tb", "--durations", "--junitxml", "--cov", "--cov-report",
+                      "--log-level", "--basetemp", "--confcutdir", "--import-mode", "--numprocesses"}
+BROAD = {".", "tests", "tests/unit", "tests/integration", "test", "src"}
+
+
+def pytest_runs(command, cwd):
+    """Return (cwd, skip_reason, targets) for each pytest call that names no test file."""
+    found = []
+    for cwd, argv, env in commands(command, cwd):
+        if argv[0] in ("uv", "poetry", "pipenv") and argv[1:2] == ["run"]:
+            argv = argv[2:]
+        if argv and os.path.basename(argv[0]) in ("pytest", "py.test"):
+            args = argv[1:]
+        elif argv and re.fullmatch(r"python[\d.]*", os.path.basename(argv[0])) and "-m" in argv \
+                and argv[argv.index("-m") + 1:argv.index("-m") + 2] == ["pytest"]:
+            args = argv[argv.index("-m") + 2:]
+        else:
+            continue
+        if {"--version", "-h", "--help", "--co", "--collect-only", "--fixtures", "--markers"} & set(args):
+            continue
+        targets, i = [], 0
+        while i < len(args):
+            if args[i] in PYTEST_VALUE_FLAGS:
+                i += 1
+            elif not args[i].startswith("-"):
+                targets.append(args[i])
+            i += 1
+        specific = [t for t in targets if t.endswith(".py") or "::" in t.split("/")[-1] or ".py::" in t
+                    or (not os.path.isabs(t) and os.path.normpath(t) not in BROAD)]  # absolute: pytest_problem
+        if not specific:
+            found.append((cwd, env.get("PYTEST_GATE_SKIP", ""), targets))
+    return found
+
+
+def pytest_problem(cwd, skip, targets, command):
+    try:
+        top = git(cwd, "rev-parse", "--show-toplevel")
+        origin = git(cwd, "remote", "get-url", "origin")
+    except (subprocess.CalledProcessError, OSError):
+        return None
+    if not gated(top, origin):
+        return None
+    # An absolute path to the repo's test root is as broad as `tests`.
+    if any(os.path.relpath(os.path.realpath(os.path.join(cwd, t)), os.path.realpath(top)) not in BROAD
+           for t in targets):
+        return None
+    if skip:
+        with open(ROOT / "gate-overrides.log", "a") as log:
+            log.write(f"{time.strftime('%FT%TZ', time.gmtime())}\tpytest\t{origin}\t{skip}\t{command}\n")
+        return None
+    return ("Test gate: this runs the whole pytest suite, which eats RAM and time; CI runs it after the push. "
+            f"Run the tests that touch the change with `python3 -I ~/agent-workflow/bin/checks.py run --repo {top} "
+            "--ticket <ticket> --base <base>`, or name the test files or node ids. Only if the user explicitly asks "
+            'for a full run, retry with PYTEST_GATE_SKIP="<their reason>" before the command.')
+
+
+ORCA_CLIS = {"orca", "orca-dev", "orca-ide"}
+# Any orca command that hands an agent text: orchestration worker-start/task-create/send/reply,
+# worktree create --prompt, agent launch --prompt. dispatch_problem ignores texts that aren't review briefs.
+ORCA_TEXT_FLAGS = {"--spec": False, "--body": False, "--prompt": False, "--spec-file": True, "--body-file": True}
+
+
+def orca_briefs(command, cwd):
+    """Texts an `orca` command sends to a worker (Orca's form of delegate_task / t3_thread_send).
+
+    A brief we can't read (stdin, missing file) comes back as a marker so the gate asks for a readable file."""
+    out = []
+    for c, argv, _ in commands(command, cwd):
+        if os.path.basename(argv[0]) not in ORCA_CLIS:
+            continue
+        args = argv[1:]
+        for i, a in enumerate(args):
+            flag, eq, inline = a.partition("=")
+            if flag not in ORCA_TEXT_FLAGS:
+                continue
+            value = inline if eq else (args[i + 1] if i + 1 < len(args) else "")
+            if not ORCA_TEXT_FLAGS[flag]:
+                out.append(value)
+                continue
+            try:
+                if value == "-":
+                    raise OSError("stdin")
+                out.append(Path(c, os.path.expanduser(value)).read_text())
+            except OSError:
+                out.append(None)
+    return out
+
+
+def dispatch_problem(text):
+    """Reason to block a review brief that `ticket.py ready` rejects, or None."""
+    if not any(s in text for s in REVIEW_SKILLS):
+        return None
+    line = lambda key: re.findall(rf"^\s*{key}:\s*(.+?)\s*$", text, re.M | re.I)
+    if skip := line("Gate skip"):
+        with open(ROOT / "gate-overrides.log", "a") as log:
+            log.write(f"{time.strftime('%FT%TZ', time.gmtime())}\treview-dispatch\t{skip[0]}\t{text[:200]!r}\n")
+        return None
+    tickets, checkouts = line("Ticket"), line("Checkout")
+    if not tickets or not checkouts:
+        return ("Review gate: a review brief needs a `Ticket: <ticket>` line and one `Checkout: <absolute path>` "
+                "line per repo, so `ticket.py ready` can run before the review is sent. If this message is not "
+                f"asking for a review, don't name {' or '.join(REVIEW_SKILLS)} in it.")
+    final = any(v.lower() == "yes" for v in line("Final"))
+    out = []
+    for c in checkouts:
+        p = subprocess.run([sys.executable, "-I", str(HERE / "ticket.py"), "ready", "--ticket", tickets[0],
+                            "--repo", os.path.expanduser(c)] + (["--final"] if final else []),
+                           capture_output=True, text=True, timeout=50)
+        if p.returncode:
+            out.append(f"{c}:\n{(p.stdout + p.stderr).strip()}")
+    if not out:
+        return None
+    return ("Review gate: `ticket.py ready` says this code is not ready for review, so the round would be "
+            "wasted.\n" + "\n".join(out) + "\nFix these (playbook: After implementing), then send the review. "
+            "Only if the user explicitly approves skipping, add a `Gate skip: <their reason>` line.")
+
+
+def changed_lines(text):
+    """Files and added/removed lines of a -U0 patch, ignoring surrounding context."""
+    keep = (l for l in text.splitlines() if l.startswith(("diff --git", "+", "-")))
+    return "\n".join(l for l in keep if not l.startswith(("+++ ", "--- "))).strip()
+
+
+def is_release_pick(cwd):
+    """True when every new commit makes the same changes as a commit already on main.
+
+    ponytail: last 500 commits on origin/main; older picks need a review or a skip.
+    """
+    def patches(*args):
+        return subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True,
+                              errors="replace", check=True).stdout
+    new = git(cwd, "rev-list", "HEAD", "--not", "origin/main", "--glob=refs/remotes/origin/release/*").split()
+    if not new:
+        return False
+    on_main = {changed_lines(p) for p in patches("log", "-p", "-U0", "--no-color", "--format=%x01", "-n", "500",
+                                                 "origin/main").split("\x01")}
+    return all(changed_lines(patches("show", "--format=", "-U0", "--no-color", c)) in on_main for c in new)
+
+
+def ticket_owner(folder):
+    """Client a scratch folder belongs to: the origin round.py recorded, else where it was archived before."""
+    for f in sorted(folder.glob("*.origin")):
+        return owner(f.read_text())
+    earlier = sorted((ROOT / "clients").glob(f"*/tickets/{folder.name}"))
+    return earlier[0].parent.parent.name if earlier else "unsorted"
+
+
+def archive():
+    """Copy ticket scratch folders under clients/<owner>/tickets; rebuild per-client and combined outcomes."""
+    clients = ROOT / "clients"
+    for folder in SCRATCH.iterdir():
+        if folder.is_dir() and TICKET_DIR.match(folder.name):
+            who = ticket_owner(folder)
+            dest = clients / who / "tickets" / folder.name
+            if who != "unsorted":  # filed as unsorted before its first round recorded the origin
+                shutil.rmtree(clients / "unsorted" / "tickets" / folder.name, ignore_errors=True)
+            dest.mkdir(parents=True, exist_ok=True)
+            subprocess.run(["rsync", "-a", "--max-size=5m", f"{folder}/", f"{dest}/"], capture_output=True)
+    for client in sorted(clients.glob("*/")) if clients.exists() else []:
+        rows = "".join(f.read_text() for f in sorted(client.glob("tickets/*/outcomes.csv")))
+        (client / "outcomes.csv").write_text(HEADER + rows)
+    rows = "".join(f.read_text() for f in sorted(clients.glob("*/tickets/*/outcomes.csv")))
+    (ROOT / "outcomes.csv").write_text(HEADER + rows)
+
+
 ROUND = re.compile(r"^## Round\b.*$", re.M | re.I)
 
 
 def ledger_problem(text, tree):
-    """Why a review ledger can't back a CLEAN receipt for tree, or None."""
+    """Why a ledger can't back a CLEAN receipt for tree, or None."""
     heads = ROUND.findall(text)
     if not heads:
-        return "the ledger has no '## Round' sections"
+        return "the ledger has no rounds"
     for h in heads:
         if not re.search(r"\b(full|delta)\b", h, re.I):
             return f"round heading is not labelled full or delta: {h}"
     if not re.search(r"\bfull\b", heads[-1], re.I):
         return f"the last round must be a full review: {heads[-1]}"
-    if tree[:12] not in text[text.rindex(heads[-1]):]:
+    last = text[text.rindex(heads[-1]):]
+    if tree[:12] not in last:
         return f"the last full round does not record snapshot tree {tree[:12]}"
     return None
 
 
 def receipt(ticket):
-    cwd = os.getcwd()
-    repo, tree = repo_id(cwd), working_tree(cwd)
-    folder = SCRATCH / ticket
-    ledger = folder / f"{Path(git(cwd, 'rev-parse', '--show-toplevel')).name}-review-ledger.md"
-    ledgers = sorted(folder.glob("*-review-ledger.md"))
-    if not ledger.exists() and len(ledgers) == 1:
-        ledger = ledgers[0]  # ponytail: the ledger's repo name may differ from the checkout folder
+    tree = working_tree(os.getcwd())
+    # Origin name, not the checkout folder: worktrees get their own folder names.
+    repo = Path(git(os.getcwd(), "remote", "get-url", "origin")).name.removesuffix(".git")
+    ledger = SCRATCH / ticket / f"{repo}-review-ledger.md"
+    others = sorted((SCRATCH / ticket).glob("*-review-ledger.md"))
+    if not ledger.exists() and len(others) == 1:
+        ledger = others[0]  # ponytail: checkout folder name may differ from the ledger's repo name
     why = ledger_problem(ledger.read_text(), tree) if ledger.exists() else f"no ledger at {ledger}"
     if why:
         sys.exit(f"No receipt: {why}. Label every round full or delta and end with a full review of this tree.")
-    RECEIPTS.mkdir(parents=True, exist_ok=True)
-    receipt_path(repo, tree).write_text(json.dumps({
-        "ticket": ticket, "repo": repo, "tree": tree, "head": git(cwd, "rev-parse", "HEAD"),
-        "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}, indent=2))
+    RECEIPTS.mkdir(exist_ok=True)
+    (RECEIPTS / tree).write_text(json.dumps({
+        "ticket": ticket, "repo": git(os.getcwd(), "remote", "get-url", "origin"),
+        "at": time.strftime("%FT%TZ", time.gmtime())}))
     print(tree)
 
 
 def problem(cwd, skip, command):
     """Reason to block, or None."""
     try:
-        if git(cwd, "config", "--bool", "--get", "review-gate.enabled") != "true":
-            return None
+        top = git(cwd, "rev-parse", "--show-toplevel")
+        origin = git(cwd, "remote", "get-url", "origin")
+        tree = git(cwd, "rev-parse", "HEAD^{tree}")
     except (subprocess.CalledProcessError, OSError):
-        return None  # not a repo, or not opted in
-    repo, tree = repo_id(cwd), git(cwd, "rev-parse", "HEAD^{tree}")
-    if receipt_path(repo, tree).exists():
         return None
+    if not gated(top, origin):
+        return None
+    try:
+        archive()
+    except OSError:
+        pass
+    if (RECEIPTS / tree).exists():
+        return None
+    try:
+        if is_release_pick(cwd):
+            return None
+    except subprocess.CalledProcessError:
+        pass
     if skip:
-        STATE.mkdir(parents=True, exist_ok=True)
-        with open(STATE / "gate-overrides.log", "a") as log:
-            log.write(f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}\t{repo}\t{tree}\t{skip}\t{command}\n")
+        with open(ROOT / "gate-overrides.log", "a") as log:
+            log.write(f"{time.strftime('%FT%TZ', time.gmtime())}\t{origin}\t{tree}\t{skip}\t{command}\n")
         return None
-    return (f"Review gate: HEAD tree {tree[:12]} in {repo} has no CLEAN review receipt, so this exact code "
-            "has not passed the review loop. Run the review on this snapshot and commit exactly what it reviewed. "
-            'Only if the user explicitly approves skipping it, retry with REVIEW_GATE_SKIP="<their reason>" '
-            "before the command.")
+    return (f"Review gate: {origin} HEAD tree {tree[:12]} has no CLEAN review receipt, so this exact code "
+            "has not passed the review loop. Release picks pass automatically only when their changes match a "
+            "commit on origin/main, so fetch first if this is one. Otherwise run the review on this snapshot. Only if the user explicitly "
+            'approves skipping it, retry with REVIEW_GATE_SKIP="<their reason>" before the command.')
 
 
 def hook():
     payload = json.load(sys.stdin)
-    if payload.get("tool_name") != "Bash":
-        return
-    command = payload.get("tool_input", {}).get("command", "")
-    for cwd, skip in gated_operations(command, payload.get("cwd") or os.getcwd()):
-        reason = problem(cwd, skip, command)
-        if reason:
-            print(json.dumps({"hookSpecificOutput": {
-                "hookEventName": "PreToolUse", "permissionDecision": "deny",
-                "permissionDecisionReason": reason}}))
+    name, ti = payload.get("tool_name", ""), payload.get("tool_input") or {}
+    if name.endswith(("__delegate_task", "__t3_thread_send")):
+        reasons = [dispatch_problem(ti.get("task") or ti.get("message") or "")]
+    else:
+        # Claude sends Bash {command}; Codex shell tools may send {command} or {cmd}, as a string or argv.
+        command = ti.get("command") or ti.get("cmd") or ""
+        if isinstance(command, list):
+            command = command[-1] if command[:1] in (["bash"], ["sh"], ["zsh"]) else shlex.join(command)
+        if not isinstance(command, str) or not command:
             return
+        cwd = payload.get("cwd") or ti.get("workdir") or os.getcwd()
+        reasons = [problem(c, s, command) for c, s in gated_operations(command, cwd)]
+        reasons += [pytest_problem(c, s, t, command) for c, s, t in pytest_runs(command, cwd)]
+        for brief in orca_briefs(command, cwd):
+            reasons.append(dispatch_problem(brief) if brief is not None else
+                           "Review gate: this orca command sends a brief the gate can't read (stdin "
+                           "or a missing file). Write it to a file and pass --spec-file/--body-file <path>.")
+    reason = next((r for r in reasons if r), None)
+    if reason:
+        print(json.dumps({"hookSpecificOutput": {
+            "hookEventName": "PreToolUse", "permissionDecision": "deny",
+            "permissionDecisionReason": reason}}))
 
 
-def changed_files(cwd, base):
-    """{path: that file's diff} for the working copy against base, in git's order.
-
-    Paths come from NUL-separated output, so names with tabs, quotes or non-ASCII characters survive.
-    """
-    with snapshot_index(cwd) as env:
-        out = git(cwd, "diff", "--cached", "-M", "--name-status", "-z", base, "--", env=env).split("\0")
-        files, i = {}, 0
-        while i < len(out) and out[i]:
-            paths = out[i + 1:i + (3 if out[i][0] in "RC" else 2)]
-            i += 1 + len(paths)
-            files[paths[-1]] = subprocess.run(
-                ["git", "-C", str(cwd), "diff", "--cached", "-M", base, "--", *paths],
-                capture_output=True, text=True, errors="replace", check=True, env=env).stdout
-        return files
+def split_diff(text):
+    """{path: that file's diff}, in git's order."""
+    files = {}
+    for chunk in re.split(r"(?m)^(?=diff --git )", text):
+        m = re.match(r"diff --git a/.*? b/(.*)", chunk)
+        if m:
+            files[m.group(1)] = chunk
+    return files
 
 
 def parse_decisions(text):
-    """{D1: current text}. An entry marked SUPERSEDED gives way to the next entry with the same id."""
+    """{D1: current text} (older tickets use F1); an entry marked SUPERSEDED loses to the one below it."""
     out, last = {}, None
     for line in text.splitlines():
         m = re.match(r"\W*([DF]\d+)\W*\s(.*)", line)
@@ -222,30 +419,29 @@ def parse_decisions(text):
 
 
 def guide(ticket):
-    """Render the reviewer's guide: the controller's review-guide.json + the real diff -> review.html and pr.md."""
+    """Render the reviewer's guide: Codex's review-guide.json + the real diff -> review.html and pr.md."""
     cwd, folder = os.getcwd(), SCRATCH / ticket
     g = json.loads((folder / "review-guide.json").read_text())
-    git(cwd, "rev-parse", "--verify", "--quiet", f"{g['base']}^{{commit}}")  # fails loudly on a bad base
-    files = changed_files(cwd, g["base"])
+    with tempfile.TemporaryDirectory() as d:  # same snapshot the receipt hashes, untracked files included
+        env = {**os.environ, "GIT_INDEX_FILE": str(Path(d) / "index")}
+        git(cwd, "read-tree", "HEAD", env=env)
+        git(cwd, "add", "-A", env=env)
+        files = split_diff(git(cwd, "diff", "--cached", "-M", g["base"], env=env))
     log = folder / "decisions.md"
     logged = parse_decisions(log.read_text()) if log.exists() else {}
     used = {x for f in g.get("order", []) for x in f.get("decisions", [])}
-    # The guide's own list scopes the page; decisions.md only fills in tagged ids it left out.
+    # ponytail: the guide's own list scopes the page; decisions.md only fills tagged ids it left out
+    # (one decisions.md can hold several branches' decisions, so never dump all of it)
     decisions = g.get("decisions") or logged
     decisions = {**decisions, **{k: logged[k] for k in sorted(used - set(decisions)) if k in logged}}
-    decisions = {k: v for k, v in decisions.items() if DECISION.fullmatch(k)}
     notes = {f["path"]: f for f in g.get("order", []) + g.get("skim", [])}
     skim = {f["path"] for f in g.get("skim", [])}
     paths = [p for p in notes if p in files and p not in skim] + [p for p in files if p not in notes] \
         + [p for p in notes if p in skim and p in files]
-    data = {**g, "ticket": ticket, "decisions": decisions, "files": [
-        {**notes.get(p, {"why": "Not in the guide."}), "path": p, "diff": files[p], "skim": p in skim}
-        for p in paths]}
-    for f in data["files"]:
-        f["decisions"] = [k for k in f.get("decisions", []) if DECISION.fullmatch(k)]
-    blob = json.dumps(data).replace("<", "\\u003c")  # no "<" at all, so nothing can end or comment out the script
+    data = {**g, "decisions": decisions, "files": [
+        {**notes.get(p, {"why": "Not in the guide."}), "path": p, "diff": files[p], "skim": p in skim} for p in paths]}
+    blob = json.dumps(data).replace("</", "<\\/")
     (folder / "review.html").write_text(GUIDE_HTML.replace("__DATA__", blob))
-
     pr = [f"## What changed\n\n{g['summary']}\n\n## Reading order\n"]
     pr += [f"{i}. `{f['path']}`: {f['why']}" for i, f in enumerate(g.get("order", []), 1)]
     if skim:
@@ -258,27 +454,26 @@ def guide(ticket):
         pr.append("\n## Follow-ups\n")
         pr += [f"- {x}" for x in g["follow_ups"]]
     (folder / "pr.md").write_text("\n".join(pr) + "\n")
-
-    # Lasting copy: /tmp gets wiped, so keep what was decided, checked and approved for this snapshot.
-    repo, tree = repo_id(cwd), working_tree(cwd)
-    keep = EVIDENCE / ticket / f"{Path(cwd).name}-{tree[:12]}"
+    # Lasting copy: /tmp is wiped, so keep what was required, checked and approved per reviewed snapshot.
+    tree = working_tree(cwd)
+    keep = ROOT / "clients" / owner(git(cwd, "remote", "get-url", "origin")) / "evidence" / ticket / f"{Path(cwd).name}-{tree[:12]}"
     keep.mkdir(parents=True, exist_ok=True)
-    for f in [*folder.glob("*-review-ledger.md"), *(folder / n for n in (
-            "map.md", "decisions.md", "outcomes.csv", "review-guide.json", "review.html", "pr.md"))]:
-        if f.is_file():
-            shutil.copy2(f, keep)
-    if receipt_path(repo, tree).exists():
-        shutil.copy2(receipt_path(repo, tree), keep / "receipt.json")
+    for f in [*folder.glob("*-review-ledger.md"), *(folder / n for n in
+              ("decisions.md", "review-guide.json", "review.html", "pr.md", "outcomes.csv"))]:
+        if f.exists(): shutil.copy2(f, keep)
+    if (RECEIPTS / tree).exists(): shutil.copy2(RECEIPTS / tree, keep / "receipt.json")
     print(folder / "review.html", folder / "pr.md", keep, sep="\n")
-    webbrowser.open((folder / "review.html").resolve().as_uri())
+    if sys.platform == "darwin":
+        subprocess.run(["open", str(folder / "review.html")], check=False)
 
 
-# Offline on purpose: the page holds your full diff, so it loads no remote code.
 GUIDE_HTML = r"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Review guide</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/diff2html@3.4.48/bundles/css/diff2html.min.css">
+<script src="https://cdn.jsdelivr.net/npm/diff2html@3.4.48/bundles/js/diff2html-ui.min.js"></script>
 <style>
-:root{--bg:#fafaf9;--panel:#fff;--ink:#1c1917;--dim:#78716c;--line:#e7e5e4;--accent:#2563eb;--warn:#b45309;--warnbg:#fef3c7;--ok:#15803d;--add:#e6f4ea;--del:#fdecea}
-@media (prefers-color-scheme:dark){:root{--bg:#0c0a09;--panel:#1c1917;--ink:#e7e5e4;--dim:#a8a29e;--line:#292524;--accent:#60a5fa;--warn:#fbbf24;--warnbg:#3a2a05;--ok:#4ade80;--add:#12301c;--del:#3a1614}}
+:root{--bg:#fafaf9;--panel:#fff;--ink:#1c1917;--dim:#78716c;--line:#e7e5e4;--accent:#2563eb;--warn:#b45309;--warnbg:#fef3c7;--ok:#15803d}
+@media (prefers-color-scheme:dark){:root{--bg:#0c0a09;--panel:#1c1917;--ink:#e7e5e4;--dim:#a8a29e;--line:#292524;--accent:#60a5fa;--warn:#fbbf24;--warnbg:#3a2a05;--ok:#4ade80}}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 system-ui,sans-serif}
 header{padding:24px 16px 12px;max-width:1600px;margin:auto}h1{margin:0 0 4px;font-size:20px}
 .dim{color:var(--dim)}.pills{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
@@ -289,60 +484,57 @@ main{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:16px;padding:0 1
 @media (min-width:901px){aside{position:sticky;top:12px;align-self:start;max-height:calc(100vh - 24px);overflow:auto}}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px;margin-bottom:12px}
 .card h2{font-size:13px;text-transform:uppercase;letter-spacing:.05em;margin:0 0 8px;color:var(--dim)}
-.dec{padding:6px;border-radius:6px;margin-bottom:4px}.dec.hot{background:var(--warnbg)}
+.dec{padding:6px;border-radius:6px;margin-bottom:4px}.dec:target,.dec.hot{background:var(--warnbg)}
 .unseen{font-size:11px;color:var(--warn);font-weight:600}
-.badge{display:inline-block;font:600 11px ui-monospace,monospace;color:var(--accent);border:1px solid currentColor;border-radius:4px;padding:0 5px;text-decoration:none;margin-right:3px;cursor:pointer}
-.badge.on{background:var(--accent);color:var(--panel);border-color:var(--accent)}
+.badge{display:inline-block;font:600 11px ui-monospace,monospace;color:var(--accent);border:1px solid currentColor;border-radius:4px;padding:0 5px;text-decoration:none;margin-right:3px}
 details.file{background:var(--panel);border:1px solid var(--line);border-radius:8px;margin-bottom:12px}
 details.file>summary{cursor:pointer;padding:10px 12px;display:flex;flex-wrap:wrap;gap:6px 10px;align-items:baseline}
 .num{font:600 12px ui-monospace,monospace;color:var(--dim)}.path{font:600 13px ui-monospace,monospace;word-break:break-all}
 .why{flex-basis:100%;color:var(--dim)}.flagnote{margin:0 12px 8px;padding:6px 10px;border-left:3px solid var(--warn);background:var(--warnbg);font-size:13px}
-.flagnote.fixed{border-left-color:var(--ok);background:none}.done{font-size:11px;color:var(--ok);font-weight:600}
-.dec a{color:var(--accent);font:600 12px ui-monospace,monospace}
+.flagnote a,.dec a{color:var(--accent);font:600 12px ui-monospace,monospace}.diff{overflow:auto;border-top:1px solid var(--line)}
 .decnote{margin:0 12px 8px;padding:6px 10px;border-left:3px solid var(--accent);font-size:13px}
-.diff{overflow:auto;border-top:1px solid var(--line);font:12px/1.45 ui-monospace,monospace}
-.diff div{white-space:pre;padding:0 12px 0 0;display:flex}.diff i{font-style:normal;color:var(--dim);min-width:4.5em;text-align:right;padding-right:10px;user-select:none}
-.diff .a{background:var(--add)}.diff .d{background:var(--del)}.diff .h{color:var(--dim);background:var(--bg)}
-.diff .flag{outline:2px solid var(--warn);outline-offset:-2px}.diff .flag.fixed{outline:1px dashed var(--ok)}
+.badge.on{background:var(--accent);color:var(--panel);border-color:var(--accent)}
+tr.flag td{outline:2px solid var(--warn);outline-offset:-2px}tr.flag.fixed td{outline:1px dashed var(--ok)}
+.flagnote.fixed{border-left-color:var(--ok);background:none}.done{font-size:11px;color:var(--ok);font-weight:600}
 .sep{margin:20px 0 8px;color:var(--dim);font-size:12px;text-transform:uppercase;letter-spacing:.05em}
+button{font:inherit;font-size:12px;border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:6px;padding:3px 10px;cursor:pointer}
 </style></head><body>
 <script type="application/json" id="data">__DATA__</script>
 <header id="hd"></header><main><section id="files"></section><aside id="side"></aside></main>
 <script>
 const D=JSON.parse(document.getElementById('data').textContent);
-const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const used=new Set(D.files.flatMap(f=>f.decisions||[]));
+let layout=matchMedia('(max-width:900px)').matches?'line-by-line':'side-by-side';
 document.title=D.ticket+' review';
 hd.innerHTML=`<h1>${esc(D.ticket)} review guide</h1><div class="dim">${esc(D.summary)}</div>
-<div class="pills"><span class="pill">base ${esc(D.base)}</span>${(D.checks||[]).map(c=>`<span class="pill">${esc(c.cmd)}: <b>${esc(c.result)}</b></span>`).join('')}</div>
+<div class="pills"><span class="pill">base ${esc(D.base)}</span>${(D.checks||[]).map(c=>`<span class="pill">${esc(c.cmd)}: <b>${esc(c.result)}</b></span>`).join('')}
+<button id="lay">Toggle side-by-side</button></div>
 ${(D.follow_ups||[]).map(x=>`<div class="follow">Follow-up: ${esc(x)}</div>`).join('')}`;
-side.innerHTML=`<div class="card"><h2>Decisions</h2>${Object.entries(D.decisions).map(([k,t])=>`<div class="dec" id="${esc(k)}">
-<span class="badge">${esc(k)}</span>${used.has(k)?'':'<span class="unseen">NOT IN ANY FILE NOTE</span>'}<div>${esc(t)}</div></div>`).join('')}</div>
-<div class="card"><h2>Where review pushed back</h2>${(D.pushback||[]).map(p=>`<div class="dec"><a href="#f-${D.files.findIndex(f=>f.path===p.path)}">${esc(String(p.path).split('/').pop())}:${esc(p.line)}</a>
+side.innerHTML=`<div class="card"><h2>Decisions</h2>${Object.entries(D.decisions).map(([k,t])=>`<div class="dec" id="${k}">
+<span class="badge">${k}</span>${used.has(k)?'':'<span class="unseen">NOT IN ANY FILE NOTE</span>'}<div>${esc(t)}</div></div>`).join('')}</div>
+<div class="card"><h2>Where review pushed back</h2>${(D.pushback||[]).map(p=>`<div class="dec"><a href="#f-${D.files.findIndex(f=>f.path===p.path)}">${esc(p.path.split('/').pop())}:${p.line}</a>
 ${p.fixed?'<span class="done">FIXED</span>':'<span class="unseen">OPEN</span>'}<div>${esc(p.what)}</div></div>`).join('')||'<span class="dim">None</span>'}</div>`;
-// One column: hunk headers reset the new-file line number, which is what pushback lines refer to.
-// Lines before the first hunk (renames, mode changes, "Binary files differ") show as headers.
-function rows(diff,flags){let n=0,hunk=false;return diff.split('\n').map(l=>{
- if(l.startsWith('@@')){hunk=true;n=+(/\+(\d+)/.exec(l)||[0,1])[1];return `<div class="h"><i></i>${esc(l)}</div>`}
- if(!hunk||l[0]==='\\')return l?`<div class="h"><i></i>${esc(l)}</div>`:'';
- const c=l[0];if(c==='-')return `<div class="d"><i></i>${esc(l)}</div>`;
- const f=flags.find(p=>+p.line===n),cls=(c==='+'?'a':'')+(f?' flag'+(f.fixed?' fixed':''):'');
- return `<div class="${cls}"><i>${n++}</i>${esc(l)}</div>`}).join('')}
-let num=0,sep=false;D.files.forEach((f,i)=>{
+function draw(){files.innerHTML='';let n=0,sep=false;D.files.forEach((f,i)=>{
  if(f.skim&&!sep){sep=true;files.insertAdjacentHTML('beforeend','<div class="sep">Skim</div>')}
  const flags=(D.pushback||[]).filter(p=>p.path===f.path);
  const el=document.createElement('details');el.className='file';el.id='f-'+i;el.open=!f.skim;
- el.innerHTML=`<summary><span class="num">${f.skim?'·':++num}</span><span class="path">${esc(f.path)}</span>
- ${(f.decisions||[]).map(k=>`<span class="badge" data-k="${esc(k)}">${esc(k)}</span>`).join('')}<span class="why">${esc(f.why)}</span></summary>
- <div class="decnotes"></div>${flags.map(p=>`<div class="flagnote${p.fixed?' fixed':''}">${p.fixed?'Fixed':'Open'}, line ${esc(p.line)}: ${esc(p.what)}</div>`).join('')}
- <div class="diff">${rows(f.diff,flags)}</div>`;
- files.append(el)});
-// Click a badge: show that decision under the file and flash it in the sidebar.
+ el.innerHTML=`<summary><span class="num">${f.skim?'·':++n}</span><span class="path">${esc(f.path)}</span>
+ ${(f.decisions||[]).map(k=>`<a class="badge" href="#${k}">${k}</a>`).join('')}<span class="why">${esc(f.why||'')}</span></summary>
+ <div class="decnotes"></div>${flags.map(p=>`<div class="flagnote${p.fixed?' fixed':''}">${p.fixed?'Fixed':'Open'}, line ${p.line}: ${esc(p.what)}</div>`).join('')}<div class="diff"></div>`;
+ files.append(el);
+ const out=/^(new|deleted) file mode/m.test(f.diff)?'line-by-line':layout;
+ new Diff2HtmlUI(el.querySelector('.diff'),f.diff,{drawFileList:false,outputFormat:out,matching:'lines',highlight:false,colorScheme:'auto'}).draw();
+ const nums=el.querySelectorAll(out==='side-by-side'?'.d2h-file-side-diff:last-child .d2h-code-side-linenumber':'.line-num2');
+ flags.forEach(p=>nums.forEach(c=>{if(c.textContent.trim()==p.line)c.closest('tr').classList.add('flag',...(p.fixed?['fixed']:[]))}));
+});}
+draw();
+lay.onclick=()=>{layout=layout==='side-by-side'?'line-by-line':'side-by-side';draw()};
+// Click a badge: show that decision under the file (works when the sidebar is off screen) and flash it in the sidebar.
 document.addEventListener('click',e=>{const b=e.target.closest('summary .badge');if(!b)return;e.preventDefault();
- const k=b.dataset.k,box=b.closest('details').querySelector('.decnotes'),open=[...box.children].find(x=>x.dataset.k===k);
+ const k=b.textContent,box=b.closest('details').querySelector('.decnotes'),open=box.querySelector(`[data-k="${k}"]`);
  b.classList.toggle('on',!open);if(open)return open.remove();
- const note=document.createElement('div');note.className='decnote';note.dataset.k=k;
- note.innerHTML=`<b>${esc(k)}</b> ${esc(D.decisions[k]||'Not in decisions.md')}`;box.append(note);
+ box.insertAdjacentHTML('beforeend',`<div class="decnote" data-k="${k}"><b>${k}</b> ${esc(D.decisions[k]||'Not in decisions.md')}</div>`);
  const d=document.getElementById(k);if(d){d.classList.add('hot');setTimeout(()=>d.classList.remove('hot'),1500)}});
 </script></body></html>"""
 
@@ -359,14 +551,73 @@ def selftest():
         assert len(gated_operations(command, "/w")) == count, command
     assert gated_operations("cd /r && git push", "/w") == [("/r", "")]
     assert gated_operations('REVIEW_GATE_SKIP="ok by user" git push', "/w") == [("/w", "ok by user")]
-    log = "# t\nD1. old\nD2. SUPERSEDED: was A\nD2. now B\n  because C\n"
-    assert parse_decisions(log) == {"D1": "old", "D2": "now B because C"}
-    assert TICKET.fullmatch("DOC-142") and not TICKET.fullmatch("../x")
+    full = {"pytest": 1, "pytest -q -n 4": 1, "python -m pytest tests/unit": 1, "uv run pytest -x tests": 1,
+            "cd /r && .venv/bin/python3 -I -m pytest -k slow": 1, "pytest tests/unit/test_a.py": 0,
+            "pytest tests/unit/api": 0, "pytest 'tests/x.py::test_y' -q": 0, "pytest -k tests/unit/a.py": 1,
+            "pytest --version && pytest -m smoke tests/unit/svc": 0,
+            "pytest --version; pytest": 1, "echo pytest": 0, "checks.py run": 0}
+    for command, count in full.items():
+        assert len(pytest_runs(command, "/w")) == count, command
+    assert pytest_runs("cd /r && PYTEST_GATE_SKIP=asked pytest", "/w") == [("/r", "asked", [])]
+    for url in ("git@github.com:Org/Repo.git", "https://github.com/Org/Repo", "https://x@github.com/Org/Repo.git/",
+                "ssh://git@github.com/Org/Repo.git"):
+        assert origin_key(url) == "github.com/org/repo" and owner(url) == "org", url
+    global CONFIG, SCRATCH
+    CONFIG, saved = {"ignore_origins": ["github.com/me/*"], "ignore_paths": ["~/scratch/*"]}, CONFIG
+    assert gated("/w", "git@github.com:Client/app.git")
+    assert not gated("/w", "git@github.com:me/dotfiles.git")
+    assert not gated(os.path.expanduser("~/scratch/x"), "git@github.com:Client/app.git")
+    CONFIG["gate_origins"] = ["github.com/client/*"]
+    assert gated("/w/app", "git@github.com:Client/app.git") and not gated("/w/x", "git@github.com:Other/x.git")
+    del CONFIG["gate_origins"]
+    CONFIG = saved
+    assert TICKET_DIR.match("ABC-2233") and TICKET_DIR.match("AB2-7") and not TICKET_DIR.match("UTF-8x")
+    assert dispatch_problem("fix F3 from round 2") is None
+    tmp = Path(tempfile.mkdtemp())
+    (tmp / "brief.md").write_text("Run $review-loop round 2\n")
+    (tmp / "fix.md").write_text("fix F3 from round 2\n")
+    assert orca_briefs("orca orchestration worker-start --spec 'Run review-loop' --agent codex", "/w") == ["Run review-loop"]
+    assert orca_briefs(f"cd {tmp} && orca orchestration worker-start --spec-file brief.md --agent codex", "/w") == ["Run $review-loop round 2\n"]
+    assert orca_briefs(f"orca orchestration send --to dispatch:x --subject s --body-file={tmp}/fix.md", "/w") == ["fix F3 from round 2\n"]
+    assert orca_briefs("orca orchestration worker-start --spec-file - --agent codex", "/w") == [None]
+    assert orca_briefs(f"orca orchestration send --body-file {tmp}/missing.md", "/w") == [None]
+    assert orca_briefs("orca orchestration worker-list --json", "/w") == []
+    assert orca_briefs("orca worktree create --name r --agent codex --prompt 'Run review-loop'", "/w") == ["Run review-loop"]
+    assert orca_briefs("echo orca orchestration send --body x", "/w") == []
+    assert "Checkout:" in dispatch_problem(orca_briefs(f"orca orchestration worker-start --spec-file {tmp}/brief.md", "/w")[0])
+    assert "Checkout:" in dispatch_problem("Run $review-loop round 3 for ABC-1")
+    global ROOT
+    ROOT, real = Path(tempfile.mkdtemp()), ROOT  # keep the override line out of the real log
+    assert dispatch_problem("Run review-loop\nGate skip: user said so") is None
+    # archive: files by the recorded origin, else where the ticket was archived before, else unsorted.
+    SCRATCH, scratch = ROOT / "tmp", SCRATCH
+    for name, origin in (("AB-1", "git@github.com:ClientA/x.git"), ("AB-2", None), ("AB-3", None), ("notes", None)):
+        (SCRATCH / name).mkdir(parents=True)
+        (SCRATCH / name / "outcomes.csv").write_text(f"2026-11-22,{name},x,1\n")
+        if origin:
+            (SCRATCH / name / "x.origin").write_text(origin + "\n")
+    (ROOT / "clients" / "clientb" / "tickets" / "AB-2").mkdir(parents=True)
+    archive()
+    got = sorted(str(p.relative_to(ROOT)) for p in ROOT.glob("clients/*/tickets/*"))
+    assert got == ["clients/clienta/tickets/AB-1", "clients/clientb/tickets/AB-2", "clients/unsorted/tickets/AB-3"], got
+    assert (ROOT / "clients" / "clientb" / "outcomes.csv").read_text().count("\n") == 2
+    assert (ROOT / "outcomes.csv").read_text().count("\n") == 4
+    (SCRATCH / "AB-3" / "x.origin").write_text("git@github.com:ClientA/x.git\n")
+    archive()
+    assert not (ROOT / "clients" / "unsorted" / "tickets" / "AB-3").exists()
+    assert (ROOT / "outcomes.csv").read_text().count("\n") == 4  # moved, not counted twice
+    SCRATCH, ROOT = scratch, real
+    d = "diff --git a/x b/x\n+1\ndiff --git a/y b/y\n+2\n"
+    assert list(split_diff(d)) == ["x", "y"] and split_diff(d)["y"].endswith("+2\n")
+    log = "# t\nF1. old\nF2. SUPERSEDED: was A\nF2. now B\n  because C\n"
+    assert parse_decisions(log) == {"F1": "old", "F2": "now B because C"}
+    assert parse_decisions("D1. new style") == {"D1": "new style"}
     t = "abcdef1234567890"
-    assert ledger_problem("## Round 1, d: full\n## Round 2, d: delta\n## Round 3, d: full\ntree abcdef123456\n", t) is None
-    assert "not labelled" in ledger_problem("## Round 1\ntree abcdef123456\n", t)
+    ok = "## Round 1, d: full\nF1\n## Round 2, d: delta\nfixed\n## Round 3, d: full\nsnapshot abcdef123456\n"
+    assert ledger_problem(ok, t) is None
+    assert "not labelled" in ledger_problem("## Round 1\nsnapshot abcdef123456\n", t)
     assert "last round" in ledger_problem("## Round 1: full\n## Round 2: delta abcdef123456\n", t)
-    assert "snapshot" in ledger_problem("## Round 1: full\ntree 000\n", t)
+    assert "snapshot" in ledger_problem("## Round 1: full\nsnapshot 000\n", t)
     print("ok")
 
 
@@ -374,11 +625,13 @@ if __name__ == "__main__":
     args = sys.argv[1:]
     if not args:
         hook()
-    elif args == ["test"]:
+    elif args[0] == "archive":
+        archive()
+    elif args[0] == "test":
         selftest()
-    elif len(args) == 3 and args[:2] in (["receipt", "--ticket"], ["guide", "--ticket"]):
-        if not TICKET.fullmatch(args[2]):
-            sys.exit(f"Bad ticket name: {args[2]!r}")
-        (receipt if args[0] == "receipt" else guide)(args[2])
+    elif args[:2] == ["receipt", "--ticket"] and len(args) == 3:
+        receipt(args[2])
+    elif args[:2] == ["guide", "--ticket"] and len(args) == 3:
+        guide(args[2])
     else:
         sys.exit(__doc__)

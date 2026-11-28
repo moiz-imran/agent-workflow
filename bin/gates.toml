@@ -1,0 +1,12 @@
+# Which repos the workflow gates (review-gate.py: push, full-pytest and review-brief gates).
+# Patterns are fnmatch globs. An origin is host/owner/repo in lower case, e.g. "github.com/some-org/*".
+
+# Only repos whose origin matches one of these are gated. Remove this line to gate every repo with an origin.
+gate_origins = ["github.com/your-org/*"]
+# Never gated, even when gate_origins matches.
+ignore_origins = []
+ignore_paths = []   # checkout folders, ~ allowed
+# A ticket scratch folder is /tmp/<ticket>; names matching this are archived per client.
+ticket = '^[A-Z][A-Z0-9]+-\d+(-[\w-]+)?$'   # ABC-123, or ABC-123-<suffix> for a side folder
+# A review brief names one of these skills; the hook checks `ticket.py ready` before letting it through.
+review_skills = ["review-loop"]

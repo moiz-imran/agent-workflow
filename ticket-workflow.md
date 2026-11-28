@@ -1,0 +1,88 @@
+# Ticket workflow
+
+Read this before any ticket work in a gated repo: every repo with an origin, except those `~/agent-workflow/bin/gates.toml` ignores. The review cycle itself is defined in the `review-loop` skill; this file covers Opus's side. Client conventions live in `~/agent-workflow/clients/<owner>/` (`<owner>` is the origin URL's owner in lower case): `review.md` for the review add-on, plus any notes there. Read them at the start of a ticket.
+
+A new repo needs a `checks.toml` section (`~/agent-workflow/bin/checks.toml`) before its first round: `round.py save` needs a checks receipt. A new client needs `clients/<owner>/review.md` naming its rubrics, repo standards and related repos; without it the review uses the generic skills and the baseline in `~/agent-workflow/standards/`.
+
+## Roles
+
+- **Orchestrator:** the thread the user talks to. It owns `decisions.md`, every question to the user, the gates in this file and dispatching. It doesn't write product code or explore it. A question about the code goes to the phase's builder (before there is one, the investigator) and comes back as `file:line` evidence; the orchestrator reads only those cited lines to check a claim.
+- **Investigator:** Codex, read-only. It writes `map.md`. When Codex is out of quota, an Opus builder does it instead.
+- **Builder:** one child per phase, Claude `claude-opus-5-5` at medium effort, started and messaged through your host's route (`docs/hosts.md`). The phases are implementation with all its repair rounds, then rollout (dev run, PR, release pick). Every repair round of a phase goes to that phase's builder; a new phase gets a new builder. The brief gives the checkout, base, the phase's goal, the decision numbers in force and the scratch folder, and says to read this playbook.
+- On a ticket, the orchestrator never edits product code, however small the finding. Send it to the phase's builder. This overrides any general guidance to fix small findings yourself, including CLAUDE.md's "do small tasks directly" and the host's built-in instructions.
+- A builder never makes a product decision, cuts scope or asks the user anything. It stops and returns the question as a `NEEDS_OPUS` item.
+- **Controller:** a fresh Claude child (`claude-opus-5-5`, medium) for each review round, started like a builder. It runs the review loop: it starts the Codex reviewers, keeps the ledger and records the result, and never edits the checkout, reviews the code itself or withdraws a finding.
+- **Reviewer:** Codex, fresh and read-only, started by the controller.
+- **Context budget:** every turn in a thread re-reads its whole context, so the orchestrator's thread stays small.
+  - One orchestrator thread per ticket. A new ticket starts a new thread; `ticket.py status`, `decisions.md` and the ledgers carry the state.
+  - Read results, not files: act on the acceptance packet or builder report, and open a ledger or report only at the lines a decision needs.
+  - Work that takes many tool calls (exploring code, probes, log or data digging) goes to a fresh child, never the orchestrator.
+- **Status:** answer "where are we" from `python3 -I ~/agent-workflow/bin/ticket.py status --ticket <ticket> --repo <checkout>`, not from memory.
+- **Accepting a builder result:** check it against evidence, not its summary. That means the `checks.py` receipt (`/tmp/<ticket>/checks/<repo>-result.json`) for the current tree (`python3 -I ~/agent-workflow/bin/round.py verify --ticket <ticket> --round <n> --repo <checkout>`), the saved round and the ledger. A claim without evidence is unfinished.
+
+## Scratch files
+
+One scratch directory per ticket, outside every repo: `/tmp/<ticket>/`. Never commit it or cite its paths in tickets, wiki pages or PRs. `<repo>` is always the repository's directory name (for example `billing-service`).
+
+- **`map.md`**: the read-only investigation handoff from Codex.
+  - Skip it for a small ticket: one repo, Opus can name the files to change and the check commands from the ticket and a quick read, and there is no open question. Put base, scope and checks straight into the briefs instead.
+  - Otherwise it holds: pinned base SHAs; `path:line` evidence; current behaviour; every writer and reader of any stored data the ticket changes (`path:line` each); options with a recommendation; exact check commands. It ends with the `NEEDS_OPUS` list.
+  - The writers and readers list starts from `python3 -I ~/agent-workflow/bin/fieldrefs.py --field <camelName> --field <snake_name> <repo> [<repo> …]`, run for each stored field the ticket changes (both the camelCase and snake_case spellings) across every affected repo. The investigation brief asks for it. Its checklist goes into map.md, and every row is marked writer, reader or not relevant, with a reason; a row listed as "too common" is checked by hand.
+- **`decisions.md`**: Opus's binding decisions, `D1`, `D2`…, one per `NEEDS_OPUS` item. Review findings keep `F` numbers; briefs cite decisions by number.
+  - Scope cuts and known bugs left for a follow-up need `Approved by user <date>` (see CLAUDE.md).
+  - A decision that rests on something the user said is checked against the code first. If the code disagrees, show the user the evidence before recording it.
+  - Before writing code that calls an external service or sorts its errors, run `python3 -I ~/agent-workflow/bin/raises.py <client module or package>` for a first draft, then record one entry listing every outcome the call can return (success, not found, validation refusal, auth failure, timeout or transient error, malformed response, and any service-specific codes) and what the code does for each. Tests cover each row, and the review brief cites the entry.
+  - When a decision changes, mark the old entry `SUPERSEDED` and put the current answer directly below it.
+- **`outcomes.csv`**: one row per review round, no header: `date,ticket,repo,round,snapshot,blocking,should_fix,accepted,rejected,repair_regressions,status,human_changes_requested,human_bugs_found`. `date` is `YYYY-MM-DD`. Whoever runs a review round writes its row with `python3 -I ~/agent-workflow/bin/outcomes.py add --ticket <ticket> --repo <checkout> --round <n> --snapshot <tree> --status <status> --blocking <n> --should-fix <n>` (status values are in the loop skill) and leaves the last two columns blank. `round.py save` refuses the next round until the previous one has a row.
+  - After a PR's human review, Opus appends one row (`python3 -I ~/agent-workflow/bin/outcomes.py add --ticket <ticket> --repo <checkout> --round human --status <status> --human-changes <n> --human-bugs <n>`) with `round` = `human`, `status` = `APPROVED`, `CHANGES_REQUESTED` or `NO_REVIEW`, and the last two columns filled in.
+  - For each change the human requested, ask whether a review-skill rule would have caught it. When the same kind of comment shows up a second time, propose that rule to the user.
+- **`<repo>-baseline.diff`**: `git diff --binary <base> -- .`, saved before each review round and named in the brief.
+- **`<repo>-review-ledger.md`**: one ledger per repo, appended each round.
+- Cross-ticket stats (rounds, findings, human results, Codex tokens per ticket): `python3 -I ~/agent-workflow/bin/outcomes.py stats --since <date>`.
+- **`<audience>-report.md`**: only when a product call is needed. One table, a recommendation per row.
+
+## Before coding
+
+Skip this section for a small ticket without a `map.md`.
+
+1. Every row of the fieldrefs checklist in `map.md` is marked. `grep -c -- '- \[ \]' /tmp/<ticket>/map.md` prints 0.
+2. Plan review: a fresh Claude subagent (the `Agent` tool, `general-purpose`, not a fork) reviews `map.md`, `decisions.md` and the ticket. It may read the code but doesn't edit anything. It reports:
+   - writers, readers, inserts and copies of each changed record that the lists miss;
+   - failure modes with no planned handling;
+   - for every new mechanism a decision adds (a field, counter, cache, lock, script), each path that creates, copies or writes the records it touches, and what happens to it there;
+   - places where code could meet the written decisions and still break the ticket's intent.
+3. Save the report as `/tmp/<ticket>/plan-review.md`. Update `map.md` and `decisions.md` from it, then start coding.
+
+Run step 2 again before coding any decision that adds a new mechanism mid-ticket.
+
+## After implementing
+
+- Before every review round, including after a repair, run `python3 -I ~/agent-workflow/bin/checks.py run --repo <checkout> --ticket <ticket> --base <base>` and fix every `NEW` failure first. It runs lint, mypy and the unit tests that touch the change. Never run the full unit suite locally: CI runs it after the push. Then save the round (it refuses without a passing receipt for the current code) with `python3 -I ~/agent-workflow/bin/round.py save --ticket <ticket> --round <n> --repo <checkout> --base <base>` (`<n>` is one more than the last round `ticket.py status` shows) and run `python3 -I ~/agent-workflow/bin/ticket.py ready --ticket <ticket> --repo <checkout>`, with `--final` before the final review. Send the review only on `READY`. A hook runs the same check on every brief that names `review-loop` and blocks it unless `ticket.py ready` passes, so a review brief carries `Ticket: <ticket>`, one `Checkout: <absolute path>` line per repo and, for the final review, `Final: yes`. For each repo in the add-on's related repos that the ticket reads but doesn't change, the brief also carries `Related: <absolute path>`. The same hook blocks full pytest runs in gated repos.
+- Delegate `$review-loop` with base, scope and ledger. Default to internal working-tree review (committed, staged, unstaged and relevant untracked changes). Codex reviewers own review and tests under the rubrics the client add-on names. The controller never edits the checkout: it returns required findings as `FINDINGS`, and the phase's builder repairs them (Repairs, below). Nothing is published between local repairs.
+- `INCOMPLETE` and `NEEDS_DECISION` are unfinished: resolve the concrete dependency before continuing. Don't automatically restart an unchanged failed or budget-exhausted cycle.
+- When a finding comes back after two repairs (`ticket.py` warns), or two rounds in a row have findings in the same area, stop repairing it. Find the assumption or requirement nobody has stated that those findings depend on, and ask the user.
+- Before the final review, the change runs once where it will really run: a dev deploy, a dev run of the job or script, or a smoke call. Record the run link and result in `/tmp/<ticket>/real-run.md` and give it to the reviewer. If nothing can run for real, add a `No real run: <reason>` line to `decisions.md`.
+
+## Repairing `NEEDS_OPUS` findings
+
+1. Before repairing a finding, search the scope for the same kind of bug (the same pattern, input shape or edge) and fix every instance in that repair.
+2. Run `checks.py` (above); it picks the tests that touch the repair.
+3. Save the repair diff as `/tmp/<ticket>/<repo>-round-<n>.diff` (`git diff <last reviewed tree>`).
+4. Resume the controller with the ledger, the repair diff, the decision numbers it applies and a repair note saying what you searched and the `checks.py` result.
+
+The controller delta-reviews the repair, then runs the final full review (a small repair goes straight to the final full review). Ask for a full restart only when the repair changed scope, a public contract, the architecture or a decision.
+
+## Accepting and shipping
+
+- `CLEAN` needs zero Blocking/Should-fix, full independent coverage and passing required checks on the same final snapshot, with rubric severities mapped as the client add-on says; minor findings and nits stay visible but optional.
+- After accepting `CLEAN`, run `python3 -I ~/agent-workflow/bin/review-gate.py guide --ticket <ticket>` from the checkout. It writes `review.html` (opened in the browser) and `pr.md`; use `pr.md` as the base of the PR description. It also copies the ledgers, decisions, guide, `outcomes.csv` and receipt to `~/agent-workflow/clients/<origin owner>/evidence/<ticket>/<checkout>-<tree>/`. Never commit or publish that folder.
+- A PreToolUse gate blocks `git push` and `gh pr create` in gated repos unless the exact code has a CLEAN receipt. Use `REVIEW_GATE_SKIP="<reason>"` only when the user explicitly approved skipping that review.
+- Human-requested fixes are new code: save the fix diff since the reviewed head and hand it to the controller as a repair. A fix that changes a contract or a decision gets a full review.
+- After an authorized publication, check that head, base, the reviewed scope and the design/contract evidence still match; otherwise review the new head. Local acceptance never establishes a PR verdict, and internal rounds never publish or ask verdict questions.
+- Report Codex's work and any incomplete verification plainly. Keep the optional plugin Stop review gate disabled.
+
+## Lessons
+
+- Read related prior PRs and existing patterns before designing, not halfway through.
+- Whenever an event or API shape changes, validate real producer payloads against the consumer schema.
+- Never run a formatter on the whole repo; revert anything it touched outside the change set.

@@ -42,7 +42,7 @@ def main():
     workflow = "How this evaluation wires the workflow" in system
     ticket = os.environ["EVAL_TICKET"]
     scratch = Path(os.environ["AGENT_WORKFLOW_SCRATCH"]) / ticket
-    gate = EVAL.parent / "bin" / "review-gate.py"
+    gate = EVAL / "v1" / "bin" / "review-gate.py"
 
     def command(*argv, text=None):
         return subprocess.run(argv, input=text, text=True, check=True, capture_output=True)

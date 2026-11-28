@@ -1,0 +1,28 @@
+"""Run: python3 -I ~/agent-workflow/bin/test_fieldrefs.py"""
+import os, subprocess, sys, tempfile
+
+d = tempfile.mkdtemp()
+os.makedirs(f"{d}/repo/pkg")
+open(f"{d}/repo/pkg/store.py", "w").write(
+    "class Repo:\n"
+    "    async def read_ctx(self, qid):\n"
+    "        return doc['orderContext']\n"
+    "    def unrelated(self):\n"
+    "        return 'orderContextual'\n")
+open(f"{d}/repo/pkg/service.py", "w").write(
+    "class Svc:\n"
+    "    async def show(self, q):\n"
+    "        return await self._repo.read_ctx(q)\n")
+open(f"{d}/repo/pkg/api.py", "w").write(
+    "async def route(svc):\n"
+    "    return await svc.show(1)\n")
+here = os.path.dirname(os.path.abspath(__file__))
+run = lambda *a: subprocess.run([sys.executable, "-I", f"{here}/fieldrefs.py", "--field", "orderContext", *a, f"{d}/repo"],
+                                capture_output=True, text=True, check=True).stdout
+out = run()
+assert "`Repo.read_ctx`" in out, out            # hop 1: field mention, innermost function
+assert "unrelated" not in out, out              # whole-word match only
+assert "`Svc.show`" in out, out                 # hop 2: caller through an injected port
+assert "`route`" not in out, out                # default depth 1 stops here
+assert "`route`" in run("--depth", "2"), out    # depth 2 follows one more level
+print("ok")
