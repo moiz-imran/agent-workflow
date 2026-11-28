@@ -21,7 +21,7 @@ import time
 from pathlib import Path
 
 EVAL = Path(__file__).resolve().parent
-SKILLS = EVAL.parent / "skills"
+SKILLS = EVAL / "v1" / "skills"
 
 
 def codex_argv(cwd, sandbox, out, schema=None, env=None):

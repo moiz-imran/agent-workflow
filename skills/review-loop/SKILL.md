@@ -1,67 +1,65 @@
 ---
 name: review-loop
-description: Run an internal review, repair and verification cycle on a working tree after implementation, and return CLEAN with a receipt or a concrete reason it isn't. Use when the Builder hands over a finished change for review before it is pushed. Never publishes anything.
+description: Run the internal review cycle on a ticket's working tree after implementation, coordinated by an Opus controller with independent Codex reviewers, using the client's rubrics. Return a compact result with no Blocking or Should-fix findings, or a concrete unresolved dependency; publishing is a separate workflow.
 ---
 
-# Review loop
+# Review Loop
 
-You are the controller. You own one cycle: review the snapshot, get the required findings repaired, verify, and review again until the snapshot is CLEAN or you can say exactly why it isn't. You never commit, push, open PRs or post reviews.
+## Ownership and target
 
-## Inputs (from the brief)
+Keep Claude Code / Opus as the main agent and substantive implementation author. The controller is a fresh Claude child (`claude-opus-5-5`, medium effort) for each round, started the way CLAUDE.md gives for the host; the ledger carries the state between rounds. Every review in the cycle is a fresh read-only Codex reviewer (`gpt-6.2-sol`, `medium` reasoning) that the controller starts through the same host route. If you are the controller, start reviewers; do not start another controller.
 
-- Absolute checkout, base ref, ticket name and scratch folder (`/tmp/<ticket>/`).
-- Scope: which paths are in and out. Default to everything that differs from base: committed, staged, unstaged and relevant untracked files.
-- The spec revision, `decisions.md`, and the standards doc to apply (see the `review-rubric` skill).
-- Required checks: the exact commands that must pass.
-- Repair authority: which kinds of fix you may make yourself. Anything else goes back to the Builder.
+The controller may make assigned mechanical, test, standards and simplicity repairs and write task scratch outside the repository. On a ticket run under `~/agent-workflow/ticket-workflow.md`, no repair is assigned: the controller never edits the checkout, returns required findings as `FINDINGS`, and resumes with a delta review once the builder's repair diff arrives. Preserve existing edits and ownership. Consolidate substantive business-logic, architecture, security-policy, data/migration and public-contract decisions into one `NEEDS_OPUS` result. Never commit, push, publish GitHub reviews/comments, edit wiki pages (Confluence and the like), weaken checks or change severity to pass.
 
-If any input is missing and you can't infer it safely, stop and return `INCOMPLETE` with what's missing.
+**The controller coordinates; the reviewers review.** The controller pins the tree, briefs each reviewer, reconciles what comes back against the ledger and `decisions.md`, and writes the ledger, outcome row, receipt and guide. It does not review the code itself: no own pass over the diff, no tracing of callers or flows a reviewer is covering. To settle one reported finding it reads only the lines that finding cites; anything more goes back to the reviewer as a question. The controller cannot withdraw a finding or lower its severity: only the reviewer that raised it, or a later reviewer given the evidence, can, and a disagreement that remains goes to Opus as `NEEDS_OPUS`.
 
-## The cycle
+**Rubric.** The client add-on decides it: read `~/agent-workflow/clients/<owner>/review.md`, where `<owner>` is the owner part of the checkout's origin URL in lower case (`git@github.com:Some-Org/repo.git` is `some-org`). The add-on names the rubric skill for each kind of change, how its severities map to Blocking and Should-fix, and where design docs come from. With no add-on, review with this repo's `review-rubric` skill (or `code-review-and-quality` if you have it installed) plus the repo's own AGENTS.md, CLAUDE.md and contributing docs, and say in the ledger that no add-on exists.
 
-1. **Baseline.** Record the checkout, base and HEAD, `git diff --binary <base> -- . > /tmp/<ticket>/<repo>-baseline.diff`, the list and hashes of untracked files in scope, exclusions, and the spec and decision revisions you're reviewing against. Append them to the ledger as a new round.
-2. **Independent full review.** Run a fresh, read-only reviewer with the `review-rubric` skill over the whole scope. Give it the spec, the current decisions, the standards doc and the snapshot; don't give it the Builder's reasoning. A reviewer that couldn't cover everything means `INCOMPLETE`, never CLEAN.
-3. **Triage.** Give each finding a stable id (`F1`, `F2`…) and keep it for the life of the ticket. Record the severity, `path:line`, evidence, and whether you accept or reject it and why. Never relabel a severity to get to CLEAN.
-4. **Repair.** Fix accepted Blocking and Should-fix findings that are within your authority, in small batches. Anything that changes behaviour, a contract or a decision goes back as `NEEDS_BUILDER` with options and a recommendation.
-5. **Verify.** Run the required checks, and a targeted check for each repair. A targeted check proves the fix; it doesn't give the snapshot full coverage. A repair that rejects or narrows input also adds a test that ordinary valid input still passes; keep those tests in the required checks for the rest of the cycle.
-6. **Delta review.** After each repair, a fresh read-only reviewer checks only the repair: the diff since the last reviewed snapshot (save it as `/tmp/<ticket>/<repo>-round-<n>.diff`), the findings it claims to fix, and the callers of anything it changed. It confirms each fix and looks for regressions; it doesn't repeat the full review. A repair that changes scope, a contract, a decision or the architecture gets a full review instead. A delta review never establishes CLEAN. If the repair is small (one or two findings, a few lines) and nothing else is open, go straight to the final review: a delta pays off only when repairs iterate.
-7. **Final review.** Once delta reviews find nothing required, run one fresh full independent review of the whole final snapshot. If the first full review found nothing required and nothing changed since, it is the final review.
-8. **Receipt.** Only when the final snapshot is CLEAN, run `python3 -I <agent-workflow>/bin/review-gate.py receipt --ticket <ticket>` from the checkout. Then write `review-guide.json` (below).
+**Related repos.** A change that crosses into another repo (API calls, events, shared schemas, queue messages) is checked against that repo's code: its `Checkout:` line when the ticket changes it too, otherwise the brief's `Related:` line. The reviewer records that repo's HEAD and whether it is dirty. No checkout means the contract is unverified and the round is `INCOMPLETE`. This replaces any `../<sibling>` lookup in a rubric skill.
 
-**Limits.** At most three repair rounds per cycle. If the same finding keeps coming back, or a fix keeps breaking something else, stop with `NEEDS_DECISION`. If you run out of time or evidence, stop with `INCOMPLETE`. Missing checks count as missing, not as passing.
+Default to the actual local implementation (committed, staged, unstaged and relevant untracked changes), even when a related PR exists:
 
-**Several repos.** Each affected repo needs its own ledger and final full review. A change to a shared contract or decision invalidates any repo that was cleared against the old one.
+- Mixed changes (say backend and frontend) need every applicable rubric; share unchanged context, not duplicate full reviews of the same area.
+- Review the published PR only when explicitly asked. Record head/base SHAs and read pinned sources. Local repairs do not make that old head clean: return `AWAITING_PUBLICATION` when publication is the remaining dependency. The main agent handles publication only within existing user authorization.
 
-## Severity
+Read the selected skill and required dependencies. Preserve all applicable quality, standards, simplicity, prior-reply, design-doc and contract checks. Internal mode changes reporting/publication, not coverage. Current repo instructions and explicit decisions take precedence over stale guidance; record material conflicts instead of repeatedly implementing the obsolete rule. On a ticket, the checks already ran: `ticket.py ready` (which the dispatch hook enforces) passes only when `/tmp/<ticket>/checks/<repo>-result.json` passed on the current tree. Confirm that receipt's `tree` matches the pinned snapshot and cite it in the ledger; do not rerun `checks.py`, lint, type checks or tests on that tree. Run them only when the tree differs from the receipt, or with no receipt (outside tickets): `python3 -I ~/agent-workflow/bin/checks.py run --repo <checkout> --ticket <ticket> --base <base SHA>`: it runs the repo's configured commands quietly, keeps full logs in `/tmp/<ticket>/checks/`, and marks each failure `NEW` or `BASELINE` (the base run is cached per commit); its output is the baseline-failure evidence. Rerun a single failing test verbosely only when its failure line is not enough. `checks.py` runs only the unit tests that touch the change. Never run the full unit suite: CI runs it after the push. A reviewer may still run targeted tests or probes for a specific finding.
 
-- **Blocking**: a concrete bug, security or data-loss risk, broken contract, or a violation of a Required rule in the standards doc.
-- **Should-fix**: a meaningful regression risk, missing test for changed behaviour, accessibility failure, or a real maintainability problem the next change will trip over.
-- **Optional**: preference, naming, style the standards doc marks Advisory, and nits.
+## Run one supporting cycle
 
-CLEAN means zero Blocking and zero Should-fix, full independent coverage, and passing required checks, all on the same final snapshot. Optional findings are listed but never block.
+1. **Record the baseline.** Head each ledger round `## Round <n>, <date time>: full | delta | full (<reason>)` and record its snapshot with `python3 -I ~/agent-workflow/bin/round.py save --ticket <ticket> --round <n> --repo <checkout> [--base <base>]`, which writes the tree hash, the baseline diff and the repair diff since the previous round; use `round.py verify` for every identity recheck. In existing task scratch or a task-specific temporary directory, keep a concise ledger: checkout, base SHA, scope/exclusions, snapshot, required checks, source/doc revisions and finding IDs/severities/evidence/resolutions. For dirty trees include HEAD, tracked diff and reviewed untracked paths/content hashes. Do not edit during review; recheck identity before accepting results. Missing required sources/checks mean incomplete, not zero findings.
+2. **Run a full independent review.** Use a read-only Codex subagent separate from the controller/fixer, supplying the exact target, selected skill, prior findings and explicit decisions. The reviewer inspects relevant source/callers itself and returns evidence without writes. No available independent reviewer means `INCOMPLETE`. When a finding is one instance of a kind of bug (the same pattern, input class or edge), the reviewer searches the whole scope for that kind and reports every instance in the same round, or says it found no others; one instance per round is not acceptable. When `map.md` has a `fieldrefs.py` checklist, the first full review checks that every row is marked and that each writer and reader the change affects is handled. Avoid duplicate full-review fan-out. Reuse unchanged source and doc evidence by revision/page version within the cycle; validate required external evidence is still current at final acceptance.
+3. **Reconcile and repair.** Verify previous findings and engage with developer replies. An omitted finding is not resolved without a verified fix or evidence-backed withdrawal. Blocking/Should-fix require repair, using the add-on's severity mapping for rubrics with other labels; minor findings and nits stay visible but optional unless explicitly required by the user. Apply authorized supporting repairs as a batch, tracing necessary callers/tests/fixtures. Run affected checks; do not rerun unchanged passing checks without a new change or concern. Consolidate decisions outside the controller's ownership into `NEEDS_OPUS`. Check the ticket's requirements against the final scope: a requirement that is missing or narrowed is Blocking, even when a decision defers it, unless that decision entry says `Approved by user`.
+4. **Delta-review each repair.** After every repair batch, record the reviewed tree (`git write-tree` on a temporary index, as `review-gate.py` does) and save `git diff <last reviewed tree>` as `/tmp/<ticket>/<repo>-round-<n>.diff`. Brief a fresh read-only reviewer with only that diff, the F-numbers it claims to fix, the decisions it relies on and the callers of anything it changed; do not give it the baseline diff or ask it to run the full rubric. It confirms each fix, checks the callers and looks for regressions. A repair that rejects or narrows input also adds a test that ordinary valid input still passes; keep those tests in the required checks for the rest of the cycle. A repair to a text pattern, parser or matcher is also run over a fixed set of real inputs (from the base, fixtures and earlier findings), kept in the ticket scratch directory and reused each round; give the delta reviewer the before/after table from `python3 -I ~/agent-workflow/bin/corpus-diff.py --func <module:function> --corpus <inputs.json> --repo <checkout>`. An input whose result changes without a finding behind it is a repair regression. Use a full review instead only when the repair changes scope, a public contract, the architecture or a decision in `decisions.md`, and write that reason in the round heading. An Opus repair that resolves listed `NEEDS_OPUS` items within the recorded decisions is a delta. A delta review cannot establish complete coverage or `CLEAN`. If the repair is small (one or two findings, a few lines) and nothing else is open, skip the delta and go straight to the final full review: a delta pays off only when repairs iterate.
+   A rebase that leaves the ticket's own patch unchanged is not a repair: skip the delta and run one full review on the new base.
+5. **Run the final full review after repairs.** A fresh independent read-only reviewer checks the entire final feature scope under the selected rubrics, not just the previous finding list. Revalidate required design/contract sources and the stable snapshot. If the initial full independent review already found no required issues, no repairs occurred and required checks pass on that unchanged snapshot, it also serves as the final review; do not duplicate it. For a change spanning repos, every affected repo needs its own final full review. Re-review an already-cleared repo if its code, a decision it relies on, or a contract it shares has changed since it was cleared, even when its own code has not.
+6. **Record the result.** After each review round, append one row with `python3 -I ~/agent-workflow/bin/outcomes.py add` (it rejects any other status) to `outcomes.csv` in the ticket scratch directory, using the columns defined in the playbook (`~/agent-workflow/ticket-workflow.md`): `date` as `YYYY-MM-DD`, `repo` as the repository's directory name. Write a row only for a review that ran, not for a change of state. `status` is exactly one of: `CLEAN` (final full review, no required findings, required checks pass); `FINDINGS` (required findings to repair, by the controller when assigned, otherwise by the builder); `NEEDS_OPUS` (required findings or a decision for Opus); `DELTA_PASS` (a delta review confirmed the repair; the final full review is still due); `INCOMPLETE` (coverage or required checks could not finish, for example missing access, environment or budget). Put any detail in the ledger, not in `status`. On `CLEAN` only, run `python3 -I ~/agent-workflow/bin/review-gate.py receipt --ticket <ticket>` from each reviewed checkout, after the final identity check. Run it no earlier: any later change to the code invalidates the receipt. Also on `CLEAN`, write `review-guide.json` in the ticket scratch directory for the human reviewer, one short line per entry:
 
-## Ledger
+   ```json
+   {"ticket": "", "base": "<base ref>", "summary": "<2-3 sentences: what changed and why>",
+    "order": [{"path": "", "decisions": ["D2"], "why": "<what this file does for the change>"}],
+    "skim": [{"path": "", "why": ""}],
+    "decisions": {"D1": "<plain-language one-line version of decisions.md D1>"},
+    "pushback": [{"path": "", "line": 0, "what": "<finding and how it was resolved>", "fixed": true}],
+    "checks": [{"cmd": "", "result": ""}], "follow_ups": [""]}
+   ```
 
-Append one section per round to `/tmp/<ticket>/<repo>-review-ledger.md` (format: `templates/review-ledger.md`), saying whether it was a full or a delta review; the last round's section records the snapshot tree. `review-gate.py receipt` refuses a ledger whose rounds aren't labelled or whose last round isn't a full review of that tree. Append one row per round to `/tmp/<ticket>/outcomes.csv`, with no header:
+   List every changed path once, in reading order (core logic first, tests and mechanical churn under `skim`). Use `line` numbers from the final snapshot. Take the content from the ledger and decisions already in hand; do not re-read the code for it.
 
+Return to Opus instead of repairing again when a finding comes back after two repairs (a decision is probably missing), directions contradict, or a dependency is missing. A budget limit is `INCOMPLETE`; deadlock is `NEEDS_DECISION`. Neither means clean. Do useful independent work before returning a blocker. Do not automatically relaunch an identical exhausted cycle; state the decision, changed scope or dependency needed to continue.
+
+## Return one acceptance packet
+
+Return compact findings/counts and this result; detailed evidence stays in the ledger. Use `unknown` where incomplete coverage cannot establish counts:
+
+```text
+Status: CLEAN | NEEDS_OPUS | AWAITING_PUBLICATION | NEEDS_DECISION | INCOMPLETE
+Target/revision: <checkout, base SHA, snapshot | PR and head/base SHAs>
+Required findings: Blocking <n>, Should-fix <n>
+Optional findings: <minor WARNs/nits with brief locations>
+Coverage/checks: <complete or named gaps; commands, outcomes, snapshot>
+Repairs: <changed files and brief reason>
+Next action: <none or one consolidated decision/dependency>
+Evidence: <absolute ledger path>
 ```
-date,ticket,repo,round,snapshot,blocking,should_fix,accepted,rejected,repair_regressions,status,human_changes_requested,human_bugs_found
-```
 
-Leave the last two columns empty; the Builder fills them after human review.
-
-## Review guide
-
-When CLEAN, write `/tmp/<ticket>/review-guide.json` (format: `templates/review-guide.json`) so the Builder can read the change before anyone else does: a summary, the base, the files in reading order with why each matters and which decisions it implements, files to skim, the checks you ran, every place review pushed back (`path`, new-file `line`, what, fixed or not) and follow-ups.
-
-## Result
-
-Return one compact packet:
-
-- **Status:** `CLEAN`, `NEEDS_BUILDER`, `NEEDS_DECISION` or `INCOMPLETE`.
-- Final snapshot (tree hash) and HEAD.
-- Changed files, and which repairs you made.
-- Findings by id and severity, with their outcome.
-- Exact checks and results.
-- `NEEDS_BUILDER` items, each with options and a recommendation.
-- Ledger and guide paths.
+`CLEAN` requires zero required findings, full independent coverage, and passing required checks on the same unchanged final snapshot. A required check that fails the same way on the base snapshot is a baseline failure: record the failing tests and the base run as evidence in the ledger; it does not block `CLEAN`. A new failure, or a different failure in the same test, still blocks. Keep optional findings visible. Every other status leaves work unfinished. Resume after Opus changes with the existing ledger, the Opus repair diff and the decisions it applied; start with a delta review of that diff (step 4), then the final full review. Verify inherited evidence before reuse. Local acceptance does not establish a verdict on a published PR; publication and approval-gated GitHub review remain separate.

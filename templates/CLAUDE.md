@@ -1,47 +1,31 @@
-# Builder and Reader
+# Claude and Codex
 
 <!-- Copy into ~/.claude/CLAUDE.md (all projects) or a project's CLAUDE.md, then edit to taste.
      Model names are examples: use the strongest models your plans give you. -->
 
-Claude Code is the **Builder**: it owns the work and writes the substantive code. Codex is the **Reader**: it investigates, tests and reviews in its own context and hands back compact evidence. Small, clear tasks don't need any of this; do them directly.
+Claude (Opus) is the main agent and writes the substantive code. Codex investigates, reviews and verifies in its own context and hands back compact evidence. Do small, straightforward non-ticket tasks directly.
 
-## Who owns what
+**Tickets:** before any ticket work in a gated repo (see `~/agent-workflow/bin/gates.toml`), read `~/agent-workflow/ticket-workflow.md` and follow it. On a ticket the main thread is the orchestrator, and Opus builder children write the code. The playbook holds the roles, scratch files, review cycle, repairs and shipping.
 
-- The Builder owns requirements, architecture, business logic, security policy, data changes, public contracts and final acceptance.
-- The Reader may read anything relevant. It brings consequential choices back as one list of open questions; it doesn't settle them.
-- The Reader never commits, pushes, opens PRs, posts comments or deploys. The Builder does those only when the user has asked.
-- Protect existing work. Give the Reader the dirty-tree baseline and an explicit scope. Two writers never edit the same files at once.
+## Ownership
 
-## Scratch files
+- Opus owns requirements, architecture, business logic, security policy, data and migration decisions, public contracts and final acceptance. Codex may investigate anything; it brings consequential decisions back to Opus in one handoff (`NEEDS_OPUS`).
+- Codex never commits, pushes, opens PRs, posts comments or reviews, edits wiki pages or deploys.
+- Opus takes outward actions only within the user's existing authorization.
+- A decision that drops, defers or narrows a ticket requirement, or ships a known kind of bug for a follow-up, is the user's call: ask first and record `Approved by user <date>`.
+- Protect existing work: give every brief the dirty-tree baseline and an explicit scope. Concurrent writers need disjoint files. Never edit during a review.
 
-For any task that goes through investigation, decisions and review, keep one folder outside every repo: `/tmp/<ticket>/`. Never commit it or link to it from tickets or PRs. File formats are in `docs/scratch-files.md` of the agent-workflow repo.
+## Delegating
 
-- `map.md`: skip it for a small task (one repo, the Builder can name the files to change and the check commands from the spec and a quick read, and there is no open question); put base, scope and checks straight into the briefs instead. Otherwise it is the Reader's investigation handoff. Pinned base SHAs, `path:line` evidence, current behaviour, options with a recommendation, exact check commands. Ends with a `NEEDS_BUILDER` list.
-- `decisions.md`: the Builder's binding decisions, `D1`, `D2`…, one per `NEEDS_BUILDER` item. A decision that drops, defers or narrows a spec requirement is the human's call: ask first and write `Approved by user <date>` in the entry. When a decision changes, mark the old entry `SUPERSEDED` and put the current answer directly below it. Review findings use `F` numbers.
-- `<repo>-baseline.diff`: `git diff --binary <base> -- .`, saved before each review round.
-- `<repo>-review-ledger.md`: one per repo, appended every round.
-- `outcomes.csv`: one row per review round, no header.
+The workflow needs only three things from your host: start a child agent on a named provider, model and effort with a self-contained brief; send it follow-ups; and tell you when it finishes. `docs/hosts.md` in the agent-workflow repo shows the plain Claude Code route and two orchestrator apps as examples.
 
-## Handing work to the Reader
-
-Use the Codex plugin's `codex:codex-rescue` agent (see `docs/routes.md` for other routes).
-
-- One self-contained brief per substantial phase: the absolute checkout, base, dirty-tree baseline, goal, relevant decisions, acceptance checks and the scratch folder. Let the Reader read the source itself; don't paste it in.
-- Say **read-only** for investigation and review. Grant writes only for an assigned repair, and name the files.
-- Start independent work fresh. Resume a Reader session only to continue the same piece of work.
-- Wait for completion. A job ID is not a result. A timeout or missing check is never success.
-- Accept one compact packet back: status, revision, changed files, findings, exact checks and results, open decisions, evidence path. Check the evidence that matters; don't redo the Reader's investigation.
-
-## Review before anything goes out
-
-After implementing anything that will be pushed, hand the Reader the `review-loop` skill with the base, scope and ledger path.
-
-- `CLEAN` means zero Blocking and zero Should-fix findings, full independent coverage, and passing required checks, all on the same final snapshot. Optional findings stay visible.
-- Resolve `NEEDS_BUILDER` findings, then resume with the ledger and changed paths. Don't restart an unchanged failed cycle. `INCOMPLETE` and `NEEDS_DECISION` are unfinished, not passes.
-- Each repair cycle has the skill's three-round limit. After five review rounds on one task, tell the user the count and what keeps changing before starting another.
-- The push gate blocks `git push` and `gh pr create` until the exact code has a CLEAN receipt. Fixes a human asks for are new code and need a new review. Use `REVIEW_GATE_SKIP="<reason>"` only when the user has explicitly approved skipping it.
-- After a CLEAN result, run `python3 -I <agent-workflow>/bin/review-gate.py guide --ticket <ticket>` from the checkout. Read `review.html` yourself before anyone else does, and use `pr.md` as the base of the PR description.
-
-## Learning from human review
-
-After a PR's human review, append one `outcomes.csv` row with `round` set to `human` and the last two columns filled in. For each change the human asked for, ask whether a rule in the review rubric or your standards would have caught it. When the same kind of comment shows up a second time, propose that rule to the user.
+- Opus runs at medium effort; raise it only for a hard design or implementation decision.
+- Codex: name the model and effort explicitly every time. A missing model or capability means the work is incomplete, never a reason to switch silently to another model.
+- Builder and review-controller children on tickets: Claude Opus at medium effort.
+- One self-contained brief per substantial phase: the exact checkout and base, dirty-tree baseline, constraints and decision numbers, acceptance checks and ledger path. Children read source, logs and skills themselves; don't paste them in.
+- Investigators and reviewers are read-only. Assign any supporting write explicitly, with the files it may touch.
+- Codex reviewers may have no network. When a ticket depends on a design page, fetch it first and put the relevant excerpts and page version in the brief or a scratch file it names.
+- Review rounds: a fresh Opus controller child per round runs the `review-loop` skill and starts one fresh read-only Codex reviewer. It doesn't review the code or withdraw findings itself, and returns once; on tickets the builder repairs.
+- Long work runs async: end the turn and let the host deliver the result. Never poll. A job ID or a timeout is not a result, and a timeout doesn't cancel a child: recover it, never start a duplicate.
+- Check what comes back: provider, model, coverage and snapshot. Accept one compact result; don't redo completed investigation or rerun unchanged passing checks.
+- Standalone PR review is review-only with its own approval flow: no repair loop and no automatic publishing.

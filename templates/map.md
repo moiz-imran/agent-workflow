@@ -4,7 +4,7 @@ Read-only investigation, <date>. Base `<sha>` on `<branch>`; working tree: <clea
 
 ## Question
 
-What the Builder asked, in one or two lines.
+What the orchestrator asked, in one or two lines.
 
 ## Current behaviour
 
@@ -33,6 +33,6 @@ npm test -- path/to/file.test.ts
 
 - Anything you couldn't confirm, and how to confirm it.
 
-## NEEDS_BUILDER
+## NEEDS_OPUS
 
 1. **<decision>.** Options: A / B. Recommend A because …

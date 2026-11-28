@@ -1,15 +1,18 @@
 # Scratch files
 
-Each task that goes through investigation, decisions and review gets one folder outside every repo: `/tmp/<ticket>/`. Both agents read and write it, so a new session can pick up where the last one stopped. Nothing in it is committed, and nothing links to it from a ticket or PR.
+Each ticket gets one folder outside every repo: `/tmp/<ticket>/`. Every agent on the ticket reads and writes it, so a new session (or a new thread for the next phase) picks up where the last one stopped. Nothing in it is committed, and nothing links to it from a ticket or PR. `<repo>` is always the repository's directory name.
 
 | File | Written by | What it holds | Template |
 |---|---|---|---|
-| `map.md` | Reader | The investigation handoff: pinned base, `path:line` evidence, current behaviour, options with a recommendation, check commands, and a closing `NEEDS_BUILDER` list. Skipped for a small task. | [map.md](../templates/map.md) |
-| `decisions.md` | Builder | Binding decisions `D1`, `D2`…, one per `NEEDS_BUILDER` item. Briefs cite them by number. Dropping or deferring a spec requirement needs the human's `Approved by user`. | [decisions.md](../templates/decisions.md) |
-| `<repo>-baseline.diff` | Review controller | `git diff --binary <base> -- .`, saved before each review round, so the round knows exactly what it reviewed. | — |
-| `<repo>-round-<n>.diff` | Review controller | The repair since the last reviewed snapshot: all a delta review reads besides the findings and the callers it touches. | — |
-| `<repo>-review-ledger.md` | Review controller | One section per round: snapshot, scope, coverage, findings `F1`, `F2`… with outcomes, repairs and checks. | [review-ledger.md](../templates/review-ledger.md) |
-| `outcomes.csv` | Controller, then Builder | One row per round, no header. The Builder adds a `human` row after PR review. | below |
+| `map.md` | Investigator (Codex) | The investigation handoff: pinned base, `path:line` evidence, current behaviour, every writer and reader of stored data the ticket changes (from `fieldrefs.py`), options with a recommendation, check commands, and a closing `NEEDS_OPUS` list. Skipped for a small ticket. | [map.md](../templates/map.md) |
+| `decisions.md` | Orchestrator | Binding decisions `D1`, `D2`…, one per `NEEDS_OPUS` item. Briefs cite them by number. Dropping or deferring a requirement needs the user's `Approved by user <date>`. | [decisions.md](../templates/decisions.md) |
+| `plan-review.md` | Plan reviewer (fresh Claude subagent) | Missed writers and readers, unhandled failure modes and gaps between the decisions and the ticket's intent, before coding starts. | — |
+| `checks/<repo>-result.json` | `checks.py` | The checks receipt: the tree it ran on, pass or fail, NEW vs BASELINE failures. `round.py save` and `ticket.py ready` refuse without a passing one for the current tree. | — |
+| `<repo>-baseline.diff` | `round.py save` | `git diff --binary <base> -- .`, saved before each review round. | — |
+| `<repo>-round-<n>.diff` | `round.py save` / builder | The repair since the last reviewed snapshot: all a delta review reads besides the findings and the callers it touches. | — |
+| `<repo>-review-ledger.md` | Review controller | One section per round: snapshot, scope, coverage, findings `F1`, `F2`… with outcomes, repairs and the checks receipt. | [review-ledger.md](../templates/review-ledger.md) |
+| `outcomes.csv` | Review controller, then orchestrator | One row per round, no header, written with `outcomes.py add`. The orchestrator adds a `human` row after PR review. | below |
+| `real-run.md` | Builder | The one real run before the final review (dev deploy, job run or smoke call): link and result. | — |
 | `review-guide.json` | Review controller | Reading order, decisions per file, checks and pushback for the self-review page. | [review-guide.json](../templates/review-guide.json) |
 | `review.html`, `pr.md` | `review-gate.py guide` | The self-review page and a PR description draft. | — |
 
@@ -30,8 +33,8 @@ Everyone works from the current answer, and anyone can see how it got there. Bri
 date,ticket,repo,round,snapshot,blocking,should_fix,accepted,rejected,repair_regressions,status,human_changes_requested,human_bugs_found
 ```
 
-Internal rounds leave the last two columns empty. After the PR's human review, the Builder appends a row with `round` set to `human` and those two filled in. When the same kind of human comment appears twice, that's a rule missing from your standards doc.
+`status` is one of `CLEAN`, `FINDINGS`, `NEEDS_OPUS`, `DELTA_PASS` or `INCOMPLETE`; `outcomes.py add` rejects anything else. Internal rounds leave the last two columns empty. After the PR's human review, the orchestrator appends a row with `round` set to `human`, `status` set to `APPROVED`, `CHANGES_REQUESTED` or `NO_REVIEW`, and those two filled in. When the same kind of human comment appears twice, that's a rule missing from your standards. `outcomes.py stats --since <date>` summarises rounds, findings and human results across tickets.
 
 ## Keeping evidence
 
-`/tmp` gets wiped. After a CLEAN review, `review-gate.py guide` copies `map.md`, `decisions.md`, the ledgers, `outcomes.csv`, the guide, `pr.md` and the receipt to `~/.agent-workflow/evidence/<ticket>/<checkout>-<tree>/`. That folder is yours: it may hold private code context, so never commit or publish it.
+`/tmp` gets wiped. After a CLEAN review, `review-gate.py guide` copies the ledgers, decisions, guide, `outcomes.csv` and receipt to `~/agent-workflow/clients/<origin owner>/evidence/<ticket>/<checkout>-<tree>/`, and `review-gate.py archive` copies whole ticket folders under `clients/<owner>/tickets/`. Those folders are yours: they hold private code context, so never commit or publish them. The repo's `.gitignore` excludes them.

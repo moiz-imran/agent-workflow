@@ -33,7 +33,7 @@ from pathlib import Path
 EVAL = Path(__file__).resolve().parent
 ROOT = EVAL.parent
 CASES = EVAL / "cases"
-GATE = ROOT / "bin" / "review-gate.py"
+GATE = EVAL / "v1" / "bin" / "review-gate.py"  # the eval measures the first, two-agent version
 SCHEMA = EVAL / "findings.schema.json"
 sys.path.insert(0, str(EVAL))
 import reader  # noqa: E402  (shared Codex flags and usage parsing)
@@ -199,7 +199,7 @@ def clean_env(home):
 def review_trial(case, trial_dir, args):
     repo = stage(case, trial_dir)
     env = child_env(trial_dir, args, case["id"])
-    rubric = (ROOT / "skills" / "review-rubric" / "SKILL.md").read_text()
+    rubric = (EVAL / "v1" / "skills" / "review-rubric" / "SKILL.md").read_text()
     brief = f"Follow this skill.\n\n{rubric}\n\n---\n\n{(EVAL / 'arms' / 'review.md').read_text()}"
     if case.get("title"):  # the PR title only: descriptions written at merge time can describe the fixes
         brief += f"\nThe change's title: {case['title']}\n"
@@ -282,7 +282,7 @@ def task_trial(case, arm, trial_dir, args):
         env["PATH"] = os.pathsep.join([*(str(trial_dir / d) for d in case["path"]), env["PATH"]])
     settings = trial_dir / "settings.json"
     if arm in ("workflow", "review-only"):  # review-only: the same wiring, but only the review part of the workflow
-        role = ROOT / "templates" / "CLAUDE.md" if arm == "workflow" else EVAL / "arms" / "review-only.md"
+        role = EVAL / "v1" / "templates" / "CLAUDE.md" if arm == "workflow" else EVAL / "arms" / "review-only.md"
         no_human = ("No human is available during this run: record each decision you'd normally ask about in "
                     "decisions.md with your reasoning, and continue." if arm == "workflow" else
                     "No human is available during this run: make each judgement call yourself and continue.")

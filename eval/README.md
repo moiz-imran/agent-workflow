@@ -1,5 +1,7 @@
 # Evaluate the workflow
 
+This harness measures the first, two-agent version of the workflow (Claude builds, Codex reads and reviews). The gate, instructions and skills it runs are pinned under [`v1/`](v1/), so results stay comparable as the main workflow changes.
+
 The review suite measures seeded-bug recall, duplicate findings and unmatched
 findings. It includes a clean control. The task suite compares a single Builder
 with a Builder that drives a Reader through `reader.py`. It measures hidden-test

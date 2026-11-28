@@ -1,0 +1,17 @@
+# Required checks per repository, keyed by the repository's directory name.
+# {python} is the checkout's venv python (falls back to the main checkout's .venv for worktrees).
+# Commands run quietly; checks.py keeps only the summary and failure lines.
+# {tests} expands to the test files under test_root that touch the change; the full suite runs in CI.
+# {changed} expands to every changed file that still exists (for `vitest related`).
+# Commands run without a shell: no pipes or &&; wrap those in a repo script.
+
+[billing-service]   # a Python service
+lint = "{python} -m ruff check -q src/ tests/"
+typecheck = "{python} -m mypy src tests"
+test_root = "tests/unit"
+unit = "{python} -m pytest -q -p no:cacheprovider -rfE {tests}"
+
+[billing-web]   # a TypeScript frontend
+lint = "npm run -s lint"
+typecheck = "npm run -s typecheck -- --pretty false"
+unit = "npx vitest related --run {changed}"

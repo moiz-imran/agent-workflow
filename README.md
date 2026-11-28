@@ -1,101 +1,111 @@
 # agent-workflow
 
-How I run a large coding task across two AI agents: one builds, one reads and reviews, and nothing gets pushed until the exact code has passed review. This is the setup from my talk **[Building Agent Workflows for Better Code](https://moiz-imran.github.io/agent-workflow/deck/)**, packaged so you can try it yourself.
+How I run ticket work across Claude and Codex: an orchestrator that decides, Claude builders that write the code, fresh Codex reviewers that check it, and scripts that refuse to let anything move on until the evidence is there. I use it on real client tickets.
 
-It isn't a framework. It's a few instruction files, two skills, file templates and one Python script.
+[![The stack: orchestrator, investigator, builder, review round and gates](stack/stack.gif)](https://moiz-imran.github.io/agent-workflow/stack/)
+
+It isn't a framework. It's a playbook, a few skills, standards files, templates and some standard-library Python scripts wired in as hooks.
 
 ## The idea
 
-- **The Builder** (Claude Code) owns the work: the spec, the decisions and the code.
-- **The Reader** (Codex) investigates in its own context and hands back a **map**: what the code does today, with `path:line` evidence, options, and the questions only the Builder should answer.
-- **Decisions** are numbered (`D1`, `D2`…) and kept with their history in `decisions.md`, so the Builder and the reviewer work from the same answers.
-- **Review** is a loop. A fresh reviewer checks the exact snapshot against the spec and decisions. Findings (`F1`…) get fixed and checked again until the result is **CLEAN**, and every round is written to a ledger.
-- **The push gate** is the one thing that's enforced rather than asked for: `git push` and `gh pr create` are blocked until the code being pushed has a CLEAN receipt.
-- **You read it first.** A generated review page shows the diff in reading order, with the decisions and where review pushed back. A human can still send it back, and a repeated human comment becomes a new rule.
+| Role | Who | Does |
+|---|---|---|
+| **Orchestrator** | the Claude thread you talk to | Owns `decisions.md`, every question to you, the gates and the dispatching. Doesn't write or explore product code. |
+| **Investigator** | Codex, read-only | Maps the code before anyone designs: `path:line` evidence, every writer and reader of the data the ticket touches, options, and the open questions (`NEEDS_OPUS`). |
+| **Builder** | a Claude child per phase | Writes the code for one phase and makes every repair in it. Never decides product questions; returns them. |
+| **Review controller** | a fresh Claude child per round | Pins the snapshot, briefs the reviewer, keeps the ledger, records the result. Doesn't review the code itself and can't withdraw a finding. |
+| **Reviewer** | a fresh Codex child, read-only | Reviews the exact snapshot against the rubrics, standards and decisions. |
 
-Use it when the work is big enough to justify the handoffs: long investigations, real decisions, several review rounds. Small edits don't need any of it.
+- **Decisions** are numbered (`D1`, `D2`…) and keep their history, so every agent works from the same answers. Cutting scope needs your explicit approval.
+- **Review is a loop.** Findings (`F1`…) go back to the builder, a delta review checks each repair, and a final full review on the final snapshot decides `CLEAN`.
+- **Scripts hold the line.** Checks run on the exact tree, rounds are saved with their snapshot, a review can't be sent until `ticket.py ready` passes, and `git push` / `gh pr create` are blocked until the code has a CLEAN receipt. These are PreToolUse hooks in both Claude Code and Codex, so they don't depend on the agent remembering.
+- **You read it first.** A generated review page shows the diff in reading order with the decisions and where review pushed back. A repeated human review comment becomes a new rubric rule.
+- **The orchestrator stays small.** Every turn re-reads the whole thread, so it reads results instead of files and hands anything with many tool calls to a fresh child. One orchestrator thread per ticket.
+
+Use it when the work is big enough to justify the handoffs: real decisions, several repos, several review rounds. Small edits don't need any of it.
 
 ## What's here
 
 | Path | What it is |
 |---|---|
-| [`templates/CLAUDE.md`](templates/CLAUDE.md) | The Builder's standing instructions. |
-| [`templates/AGENTS.md`](templates/AGENTS.md) | The Reader's standing instructions. |
-| [`skills/review-loop/`](skills/review-loop/SKILL.md) | The review, repair and verify cycle the Reader runs. |
-| [`skills/review-rubric/`](skills/review-rubric/SKILL.md) | What an independent reviewer checks, and how severe each finding is. |
-| [`templates/standards.md`](templates/standards.md) | Your team's rules, each marked Required or Advisory. |
-| [`bin/review-gate.py`](bin/review-gate.py) | The push gate, review receipts, and the self-review page. Python standard library only. |
-| [`templates/`](templates/) | `map.md`, `decisions.md`, review ledger, review guide and the hook snippet. |
-| [`docs/scratch-files.md`](docs/scratch-files.md) | What each scratch file is for and who writes it. |
-| [`docs/routes.md`](docs/routes.md) | Ways for the Builder to start the Reader. |
-| [`examples/document-followers/`](examples/document-followers/) | The talk's running example, worked end to end. |
-| [`deck/`](deck/) | The talk itself. |
+| [`ticket-workflow.md`](ticket-workflow.md) | The playbook: roles, scratch files, plan review, the review cycle, repairs and shipping. |
+| [`templates/CLAUDE.md`](templates/CLAUDE.md) | Standing instructions for Claude: ownership and how to delegate. |
+| [`templates/AGENTS.md`](templates/AGENTS.md) | Standing instructions for Codex as investigator and reviewer. |
+| [`skills/review-loop/`](skills/review-loop/SKILL.md) | The review cycle the controller runs: full review, delta reviews, final review, receipt. |
+| [`skills/be-review/`](skills/be-review/SKILL.md), [`skills/fe-review/`](skills/fe-review/SKILL.md) | Backend and frontend rubrics, for internal rounds and approval-gated PR reviews. |
+| [`skills/review-rubric/`](skills/review-rubric/SKILL.md) | A generic quality rubric, used when no client add-on names one. |
+| [`standards/`](standards/) | Baseline backend and frontend standards. A repo's own docs and a client's rules win over them. |
+| [`clients/example/review.md`](clients/example/review.md) | A client add-on: which rubric per kind of change, severity mapping, standards, related repos, design docs. |
+| [`bin/`](bin/) | The scripts, below. Python 3.11+, standard library only. |
+| [`templates/`](templates/) | `map.md`, `decisions.md`, review ledger, review guide and the hook snippets. |
+| [`docs/scratch-files.md`](docs/scratch-files.md) | Each scratch file, who writes it and what it holds. |
+| [`docs/hosts.md`](docs/hosts.md) | Running it in plain Claude Code, with T3 Code and Orca as examples of adapting it to an orchestrator app. |
+| [`examples/document-followers/`](examples/document-followers/) | A ticket worked end to end: moving a document shouldn't lose its followers. From the first, two-agent version. |
+| [`eval/`](eval/README.md) | The evaluation harness from the first version. |
+| [`stack/`](https://moiz-imran.github.io/agent-workflow/stack/) | The diagram above as a page. |
+| [`deck/`](https://moiz-imran.github.io/agent-workflow/deck/) | Slides from my talk *Building Agent Workflows for Better Code*, which presents this workflow. |
+
+### Scripts
+
+| Script | What it does |
+|---|---|
+| `review-gate.py` | The PreToolUse hook: blocks pushes and PR creation without a CLEAN receipt, full test-suite runs, and review briefs until `ticket.py ready` passes. Also writes receipts, the review page (`guide`) and the evidence archive. |
+| `checks.py` | Runs a repo's lint, type check and the unit tests that touch the change (from `checks.toml`), marks each failure NEW or BASELINE against the base, and writes the receipt. |
+| `round.py` | Saves a review round's snapshot, baseline diff and repair diff; verifies a later tree still matches. |
+| `ticket.py` | `status` (where the ticket is, from files rather than memory), `ready` (the gate before a review), `recurring` (findings that survive repairs). |
+| `outcomes.py` | Appends validated per-round rows and summarises rounds, findings and human review across tickets. |
+| `fieldrefs.py` | Lists every writer and reader of a stored field across repos, as a checklist for the investigation. |
+| `raises.py` | Drafts the outcomes an external-service call can return, for the decision that says how each is handled. |
+| `corpus-diff.py` | Runs a parser or matcher over a fixed set of real inputs before and after a repair, so silent behaviour changes show up. |
 
 ## Set it up
 
-You need [Claude Code](https://code.claude.com/docs/en/setup), the [Codex CLI](https://github.com/openai/codex) signed in, Git, and Python 3. macOS and Linux are tested; on Windows, use WSL.
+You need [Claude Code](https://code.claude.com/docs/en/setup), the [Codex CLI](https://github.com/openai/codex) signed in, Git, and Python 3.11 or newer. macOS and Linux are tested; on Windows, use WSL.
 
-1. **Connect the two agents.** Install the Codex plugin for Claude Code (see [routes](docs/routes.md) for other options):
-   ```
-   /plugin marketplace add openai/codex-plugin-cc
-   /plugin install codex@openai-codex
-   /reload-plugins
-   /codex:setup
-   ```
-2. **Get this repo.**
+1. **Get this repo** where the scripts and skills expect it:
    ```sh
    git clone https://github.com/moiz-imran/agent-workflow ~/agent-workflow
    ```
-3. **Add the instructions.** Merge [`templates/CLAUDE.md`](templates/CLAUDE.md) into `~/.claude/CLAUDE.md` and [`templates/AGENTS.md`](templates/AGENTS.md) into `~/.codex/AGENTS.md`. Edit them: they're a starting point, not a spec.
-4. **Install the skills for the Reader.**
+2. **Add the instructions.** Merge [`templates/CLAUDE.md`](templates/CLAUDE.md) into `~/.claude/CLAUDE.md` and [`templates/AGENTS.md`](templates/AGENTS.md) into `~/.codex/AGENTS.md`, then edit them.
+3. **Install the skills** for both agents:
    ```sh
-   mkdir -p ~/.codex/skills && cp -R ~/agent-workflow/skills/* ~/.codex/skills/
+   for d in ~/.claude/skills ~/.codex/skills; do mkdir -p $d && cp -R ~/agent-workflow/skills/* $d/; done
    ```
-5. **Add the push gate.** Merge the `hooks` block from [`templates/settings.json`](templates/settings.json) into `~/.claude/settings.json`. Don't replace your whole file. If you cloned somewhere other than `~/agent-workflow`, change the path. Then check it:
+4. **Add the hooks.** Merge the `hooks` block from [`templates/settings.json`](templates/settings.json) into `~/.claude/settings.json` and [`templates/codex-hooks.json`](templates/codex-hooks.json) into `~/.codex/hooks.json`. Don't replace your files. Then check the gate:
    ```sh
    python3 -I ~/agent-workflow/bin/review-gate.py test
    ```
-6. **Turn the gate on per repo.** The gate ignores every repository until you opt it in:
-   ```sh
-   git -C path/to/your/repo config review-gate.enabled true
-   ```
-7. **Write your standards.** Copy [`templates/standards.md`](templates/standards.md) somewhere your team owns it, and name its path in review briefs.
+5. **Choose the gated repos** in [`bin/gates.toml`](bin/gates.toml): set `gate_origins` to your organisation (`github.com/your-org/*`). Nothing else is gated.
+6. **Describe each repo's checks** in [`bin/checks.toml`](bin/checks.toml): lint, type check and a unit-test command that takes `{tests}` or `{changed}`.
+7. **Pick a route for child agents** from [`docs/hosts.md`](docs/hosts.md): the Codex plugin or `codex exec` in plain Claude Code, or your orchestrator app's own delegation.
+8. **Optional, per client:** copy [`clients/example/review.md`](clients/example/review.md) to `clients/<origin owner>/review.md`. Without one, reviews use the generic rubric and the baselines in `standards/`.
 
 ## Try it
 
-Ask Claude Code for something real, for example: *"Moving a document shouldn't lose its followers. Investigate first, then fix it."* Then watch for:
+Ask Claude for something real in a gated repo, for example: *"ABC-12: moving a document shouldn't lose its followers. Investigate first, then fix it."* Then watch for:
 
-1. A Reader brief that says read-only, and a `map.md` in `/tmp/<ticket>/` that ends with `NEEDS_BUILDER`.
-2. The Builder asking you, or recording, `D1` in `decisions.md`.
-3. After the build, a `review-loop` run with a ledger, findings and a final status.
-4. `git push` refused until the loop returns CLEAN and writes a receipt.
-5. `review-gate.py guide --ticket <ticket>` opening the review page for you to read.
+1. An investigation brief that says read-only, and `/tmp/ABC-12/map.md` ending with `NEEDS_OPUS`.
+2. The orchestrator asking you, or recording, `D1` in `decisions.md`, and a plan review before coding.
+3. A builder child writing the code, and `checks.py` passing on that tree.
+4. `ticket.py ready` returning `READY`, then a review controller with a Codex reviewer under it, a ledger and a status.
+5. Findings going back to the builder, delta reviews, and a final full review returning `CLEAN`.
+6. `git push` refused until then; `review-gate.py guide --ticket ABC-12` opening the review page.
 
-[`examples/document-followers/`](examples/document-followers/) shows what each of those files looks like for the talk's example.
+## What the gates do and don't do
 
-## Evaluate it
+- They block the literal commands `git push` and `gh pr create`, full `pytest` runs (no test file named), and review briefs that name `review-loop`, in gated repos only. They follow `cd`, `git -C` and leading `VAR=value`.
+- The push gate compares the tree of the code being pushed against a CLEAN receipt for the same repository. Commit exactly what was reviewed, or the push is blocked.
+- They don't see a push or test run inside a script, alias, make target or another tool.
+- Receipts are local files under `/tmp/agent-review-receipts`. The gates keep agents honest about the process; they don't prove the review was good, and they aren't tamper-proof.
+- Each gate has an override that's logged: `REVIEW_GATE_SKIP="<reason>"` for a push, `PYTEST_GATE_SKIP="<reason>"` for a full test run, and a `Gate skip: <reason>` line in a review brief. The instructions say to use them only when you've approved.
 
-[`eval/`](eval/README.md) measures the workflow on small fictional repos: whether review catches planted bugs, whether the full workflow beats one agent on the same tasks (hidden tests, a blind A/B judge, time, tokens, new lint issues), and whether the agents kept the rules. It also has [results from five real tickets](eval/README.md#results-on-a-production-codebase). Start with fake agents, which cost nothing:
+## Keep private things private
 
-```sh
-python3 -B eval/run.py run --suite all --repeats 2
-```
-
-Then see [eval/README.md](eval/README.md) to run it with real agents.
-
-## What the gate does and doesn't do
-
-- It blocks the literal commands `git push` and `gh pr create` run through Claude Code's Bash tool, in repos you've opted in. It follows `cd`, `git -C` and leading `VAR=value`.
-- It checks the tree of `HEAD` in that checkout against a receipt for the same repository. Commit exactly what was reviewed, or the push is blocked.
-- It doesn't see a push inside a script, alias or another tool, and it doesn't inspect every ref you push.
-- Receipts are local files. The gate keeps an agent honest about the process; it doesn't prove the review was good, and it isn't tamper-proof.
-- `REVIEW_GATE_SKIP="<reason>" git push` lets a push through and logs it to `~/.agent-workflow/gate-overrides.log`. The instructions tell the Builder to use it only when you've approved.
-
-Settings: `AGENT_WORKFLOW_HOME` (default `~/.agent-workflow`) holds receipts and evidence, and `AGENT_WORKFLOW_SCRATCH` (default `/tmp`) is where ticket folders live.
+Ticket folders, evidence archives, client add-ons with real names, and `outcomes.csv` stay on your machine. The `.gitignore` excludes the archive folders; keep anything client-specific out of a public fork.
 
 ## Related
 
-- [talk-deck](https://github.com/moiz-imran/talk-deck): the skill I used to build the talk.
+- [talk-deck](https://github.com/moiz-imran/talk-deck): the skill I used to build the slides.
 
 ## License
 

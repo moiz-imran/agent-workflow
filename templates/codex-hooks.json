@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -I \"$HOME/agent-workflow/bin/review-gate.py\"",
+            "timeout": 60,
+            "statusMessage": "Checking workflow gates"
+          }
+        ]
+      }
+    ]
+  }
+}

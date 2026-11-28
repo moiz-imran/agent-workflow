@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>My Agent Stack</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: inputs on top, the ticket loop as a drawn flow in the middle, the shared agent OS as the lit foundation, tools and data below. One color per role, carried everywhere that role appears. Single dark look by choice. */
+:root {
+  --bg: #0f0e17; --panel: #191726; --panel-2: #221f33; --line: #2f2b45;
+  --fg: #f1effa; --mute: #a19cb8; --faint: #625d7d;
+  --you: #f1effa;
+  --orch: #9b8cff;    /* orchestrator, Opus */
+  --build: #ffb547;   /* builders, Opus */
+  --review: #34d6bd;  /* reviewers, Codex */
+  --gate: #ff5c8f;    /* hooks and receipts */
+  --data: #6aa8ff;    /* tools and data */
+  --display: "Space Grotesk", "Helvetica Neue", Arial, sans-serif;
+  --body: "Inter", system-ui, -apple-system, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+body { background: var(--bg); color: var(--fg); font-family: var(--body); line-height: 1.45;
+  background-image: radial-gradient(900px 500px at 85% -10%, rgba(155,140,255,.16), transparent 60%),
+                    radial-gradient(700px 400px at -10% 55%, rgba(52,214,189,.08), transparent 60%); }
+.wrap { max-width: 980px; margin: 0 auto; padding-block: 44px 56px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.eyebrow { font-family: var(--mono); font-size: 11px; letter-spacing: .12em; color: var(--mute); text-transform: uppercase; }
+h1 { font-family: var(--display); font-weight: 700; font-size: clamp(36px, 7vw, 60px); margin: 6px 0 6px; letter-spacing: -.03em; line-height: 1.02; text-wrap: balance;
+  background: linear-gradient(90deg, var(--fg) 0%, var(--fg) 45%, var(--orch) 70%, var(--gate) 100%); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.lede { color: var(--mute); margin: 0 0 34px; font-size: 17px; max-width: 60ch; }
+.label { font-family: var(--mono); font-size: 11px; letter-spacing: .1em; color: var(--mute); text-transform: uppercase; margin: 0 0 10px; }
+.label b { font-weight: 500; margin-right: 8px; }
+section { margin-bottom: 18px; }
+
+/* top row */
+.top { display: grid; gap: 12px; grid-template-columns: 1fr 1.25fr 1fr; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; min-width: 0; position: relative; }
+.card h3 { font-family: var(--display); font-size: 18px; font-weight: 600; margin: 0 0 4px; display: flex; align-items: center; gap: 9px; }
+.card p { margin: 0; color: var(--mute); font-size: 13px; }
+.dot { width: 10px; height: 10px; border-radius: 50%; flex: none; box-shadow: 0 0 12px currentColor; background: currentColor; }
+.harness { border: 1.5px dashed var(--faint); background: transparent; }
+.hosts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.host { font-family: var(--mono); font-size: 11.5px; color: var(--mute); background: var(--panel); border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px; }
+.swap { position: absolute; top: 14px; right: 14px; font-family: var(--mono); font-size: 10px; letter-spacing: .12em; text-transform: uppercase; color: var(--orch); }
+
+/* the flow */
+.flow { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 8px 8px 4px; overflow-x: auto; }
+.flow svg { display: block; width: 100%; min-width: 760px; height: auto; }
+.n-box { fill: var(--panel-2); stroke-width: 1.5; }
+.n-title { font-family: var(--display); font-size: 17px; font-weight: 600; fill: var(--fg); }
+.n-sub { font-family: var(--body); font-size: 12px; fill: var(--mute); }
+.n-model { font-family: var(--mono); font-size: 10.5px; }
+.edge { fill: none; stroke-width: 2; }
+.edge.anim { stroke-dasharray: 6 7; animation: run 1.4s linear infinite; }
+.e-label { font-family: var(--mono); font-size: 11px; }
+@keyframes run { to { stroke-dashoffset: -26; } }
+@media (prefers-reduced-motion: reduce) { .edge.anim { animation: none; } }
+.flow-note { display: flex; flex-wrap: wrap; gap: 8px 22px; padding: 6px 10px 10px; font-size: 12.5px; color: var(--mute); }
+.flow-note span { display: inline-flex; align-items: center; gap: 7px; }
+
+/* agent os */
+.os { position: relative; border-radius: 16px; padding: 2px; background: linear-gradient(120deg, var(--orch), var(--gate) 45%, var(--build) 75%, var(--review)); }
+.os-in { border-radius: 14px; background: linear-gradient(180deg, #1c1830, var(--bg)); padding: 20px; }
+.os-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; margin-bottom: 16px; }
+.os-head h2 { font-family: var(--display); font-size: 28px; margin: 0; letter-spacing: -.02em; }
+.os-head span { color: var(--mute); font-size: 14px; }
+.os-grid { display: grid; gap: 10px; grid-template-columns: repeat(5, 1fr); }
+.os .card { background: rgba(25,23,38,.85); border-top: 3px solid var(--c); }
+.os .card h3 { font-size: 17px; }
+.os .card .sub { font-size: 12px; color: var(--mute); margin: 0 0 10px; }
+.chips { display: flex; flex-wrap: wrap; gap: 5px; }
+.chip { font-family: var(--mono); font-size: 10.5px; color: var(--c, var(--fg)); background: color-mix(in srgb, var(--c, var(--fg)) 12%, transparent); border: 1px solid color-mix(in srgb, var(--c, var(--fg)) 30%, transparent); border-radius: 4px; padding: 2px 6px; }
+
+/* bottom */
+.bottom { display: grid; gap: 12px; grid-template-columns: 1fr 1.6fr; }
+.bottom .card { --c: var(--data); }
+.datarow { display: grid; gap: 8px; grid-template-columns: repeat(3, 1fr); margin-top: 10px; }
+.datum { background: var(--panel-2); border-radius: 8px; padding: 10px; min-width: 0; }
+.datum b { display: block; font-family: var(--display); font-weight: 600; font-size: 14px; }
+.datum span { font-size: 12px; color: var(--mute); }
+.link { height: 22px; margin: 0 auto; width: 2px; background: linear-gradient(var(--faint), transparent); }
+
+.legend { display: flex; flex-wrap: wrap; gap: 10px 26px; margin-top: 28px; font-size: 13.5px; }
+.legend div { display: flex; gap: 9px; align-items: center; }
+.num { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; color: var(--bg); font-family: var(--mono); font-size: 11px; font-weight: 500; flex: none; }
+
+@media (max-width: 860px) { .os-grid { grid-template-columns: repeat(2, 1fr); } .top, .bottom { grid-template-columns: 1fr; } }
+@media (max-width: 460px) { .os-grid, .datarow { grid-template-columns: 1fr; } }
+</style>
+</head><body>
+<div class="wrap">
+  <div class="eyebrow">Architecture · November 2026</div>
+  <h1>my agent stack</h1>
+  <p class="lede">How a ticket becomes a merged PR: one orchestrator, a builder per phase, independent reviewers, and gates nobody can talk their way past.</p>
+
+  <section>
+    <p class="label"><b style="color:var(--orch)">01</b>Where work starts</p>
+    <div class="top">
+      <div class="card">
+        <h3><span class="dot" style="color:var(--you)"></span>Me</h3>
+        <p>One thread per ticket. I set scope and sign off on anything that narrows it.</p>
+      </div>
+      <div class="card harness">
+        <span class="swap">swappable</span>
+        <h3><span class="dot" style="color:var(--faint)"></span>Harness</h3>
+        <p>Starts agents, delivers results, shows each thread.</p>
+        <div class="hosts"><span class="host">T3 Code</span><span class="host">Orca</span><span class="host">terminal</span></div>
+      </div>
+      <div class="card">
+        <h3><span class="dot" style="color:var(--data)"></span>Ticket in</h3>
+        <p>The ticket, its design pages and the repos it touches.</p>
+      </div>
+    </div>
+  </section>
+  <div class="link"></div>
+
+  <section>
+    <p class="label"><b style="color:var(--build)">02</b>The ticket loop</p>
+    <div class="flow">
+      <svg viewBox="0 0 940 360" role="img" aria-labelledby="flowTitle">
+        <title id="flowTitle">Codex maps the code; the orchestrator briefs a builder; scripted checks and a ready gate run before every review, on a pinned snapshot; reviewers return findings to the builder until a round is clean; a receipt gate guards push and PR.</title>
+        <defs>
+          <marker id="aO" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="var(--orch)"/></marker>
+          <marker id="aB" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="var(--build)"/></marker>
+          <marker id="aR" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="var(--review)"/></marker>
+          <marker id="aG" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="var(--gate)"/></marker>
+          <g id="lock"><rect x="-9" y="-3" width="18" height="13" rx="2.5" fill="var(--gate)"/><path d="M-5.5 -3v-4a5.5 5.5 0 0 1 11 0v4" fill="none" stroke="var(--gate)" stroke-width="2.2"/></g>
+        </defs>
+
+        <!-- row 1: orchestrator -> builder -> checks/ready -> reviewer -->
+        <rect class="n-box" x="20" y="40" width="190" height="96" rx="12" style="stroke:var(--orch)"/>
+        <text class="n-title" x="38" y="72">Orchestrator</text>
+        <text class="n-sub" x="38" y="93">plans · briefs · accepts</text>
+        <text class="n-sub" x="38" y="110">never edits code</text>
+        <text class="n-model" x="38" y="128" style="fill:var(--orch)">OPUS · MEDIUM</text>
+
+        <path class="edge anim" d="M212 88 H286" style="stroke:var(--orch)" marker-end="url(#aO)"/>
+        <text class="e-label" x="222" y="78" style="fill:var(--orch)">brief</text>
+
+        <rect class="n-box" x="290" y="40" width="190" height="96" rx="12" style="stroke:var(--build)"/>
+        <text class="n-title" x="308" y="72">Builder</text>
+        <text class="n-sub" x="308" y="93">one per phase</text>
+        <text class="n-sub" x="308" y="110">writes code and repairs</text>
+        <text class="n-model" x="308" y="128" style="fill:var(--build)">OPUS · MEDIUM</text>
+
+        <path class="edge anim" d="M482 88 H690" style="stroke:var(--build)" marker-end="url(#aB)"/>
+        <rect x="500" y="74" width="88" height="28" rx="14" fill="var(--panel)" stroke="var(--gate)"/>
+        <text class="e-label" x="544" y="92" text-anchor="middle" style="fill:var(--gate)">checks.py</text>
+        <use href="#lock" x="628" y="86"/>
+        <text class="e-label" x="628" y="122" text-anchor="middle" style="fill:var(--gate)">ready</text>
+        <text class="e-label" x="628" y="137" text-anchor="middle" style="fill:var(--mute)">snapshot pinned</text>
+
+        <rect class="n-box" x="694" y="40" width="226" height="96" rx="12" style="stroke:var(--review)"/>
+        <text class="n-title" x="712" y="72">Review round</text>
+        <text class="n-sub" x="712" y="93">fresh Opus controller runs it</text>
+        <text class="n-sub" x="712" y="110">fresh Codex reviewer, read-only</text>
+        <text class="n-model" x="712" y="128" style="fill:var(--review)">OPUS + CODEX · MEDIUM</text>
+
+        <path class="edge anim" d="M115 166 V140" style="stroke:var(--review)" marker-end="url(#aR)"/>
+        <text class="e-label" x="124" y="158" style="fill:var(--review)">map.md</text>
+        <rect class="n-box" x="20" y="168" width="190" height="66" rx="12" style="stroke:var(--review)"/>
+        <text class="n-title" x="38" y="193" style="font-size:16px">Investigator</text>
+        <text class="n-sub" x="38" y="210">maps the code before design</text>
+        <text class="n-model" x="38" y="226" style="fill:var(--review)">CODEX · READ-ONLY</text>
+
+        <!-- loop back: findings -> builder -->
+        <path class="edge anim" d="M760 138 C760 200, 420 200, 400 140" style="stroke:var(--review)" marker-end="url(#aR)"/>
+        <rect x="520" y="166" width="142" height="26" rx="13" fill="var(--bg)" stroke="var(--review)"/>
+        <text class="e-label" x="591" y="183" text-anchor="middle" style="fill:var(--review)">findings → repair ↺</text>
+
+        <!-- row 2: clean -> receipt -> push/PR -> CI -->
+        <path class="edge anim" d="M860 138 V262" style="stroke:var(--review)" marker-end="url(#aR)"/>
+        <rect x="790" y="266" width="130" height="54" rx="27" fill="color-mix(in srgb, var(--review) 18%, var(--panel-2))" stroke="var(--review)" stroke-width="1.5"/>
+        <text class="n-title" x="855" y="299" text-anchor="middle" style="font-size:16px">CLEAN</text>
+
+        <path class="edge anim" d="M788 293 H620" style="stroke:var(--gate)" marker-end="url(#aG)"/>
+        <use href="#lock" x="700" y="286"/>
+        <text class="e-label" x="700" y="322" text-anchor="middle" style="fill:var(--gate)">receipt</text>
+
+        <rect class="n-box" x="430" y="262" width="186" height="62" rx="12" style="stroke:var(--gate)"/>
+        <text class="n-title" x="448" y="289" style="font-size:16px">Push · PR</text>
+        <text class="n-sub" x="448" y="309">only for the exact clean tree</text>
+
+        <path class="edge" d="M428 293 H272" style="stroke:var(--data)" stroke-dasharray="3 5"/>
+        <rect class="n-box" x="90" y="262" width="180" height="62" rx="12" style="stroke:var(--data)"/>
+        <text class="n-title" x="108" y="289" style="font-size:16px">CI · humans</text>
+        <text class="n-sub" x="108" y="309">full suite, final review</text>
+      </svg>
+      <div class="flow-note">
+        <span><span class="dot" style="color:var(--orch)"></span>orchestrator</span>
+        <span><span class="dot" style="color:var(--build)"></span>builder</span>
+        <span><span class="dot" style="color:var(--review)"></span>Codex, read-only</span>
+        <span><span class="dot" style="color:var(--gate)"></span>script or hook, not an agent</span>
+      </div>
+    </div>
+  </section>
+  <div class="link"></div>
+
+  <section>
+    <p class="label"><b style="color:var(--gate)">03</b>Shared by every agent</p>
+    <div class="os"><div class="os-in">
+      <div class="os-head"><h2>agent os</h2><span>one base, read by Claude and Codex alike, whatever the harness</span></div>
+      <div class="os-grid">
+        <div class="card" style="--c:var(--orch)">
+          <h3>Rules</h3><p class="sub">who does what</p>
+          <div class="chips"><span class="chip">CLAUDE.md</span><span class="chip">playbook</span><span class="chip">client add-ons</span></div>
+        </div>
+        <div class="card" style="--c:var(--build)">
+          <h3>Skills</h3><p class="sub">one copy, linked into both</p>
+          <div class="chips"><span class="chip">review-loop</span><span class="chip">fe-review</span><span class="chip">be-review</span></div>
+        </div>
+        <div class="card" style="--c:var(--review)">
+          <h3>Standards</h3><p class="sub">layered, specific wins</p>
+          <div class="chips"><span class="chip">baseline</span><span class="chip">repo docs</span><span class="chip">client rules</span></div>
+        </div>
+        <div class="card" style="--c:var(--gate)">
+          <h3>Gates</h3><p class="sub">one hook in Claude and Codex</p>
+          <div class="chips"><span class="chip">ready check</span><span class="chip">CLEAN receipt</span><span class="chip">no full runs</span></div>
+        </div>
+        <div class="card" style="--c:var(--data)">
+          <h3>Ledgers</h3><p class="sub">per-ticket memory</p>
+          <div class="chips"><span class="chip">decisions</span><span class="chip">rounds</span><span class="chip">outcomes</span></div>
+        </div>
+      </div>
+    </div></div>
+  </section>
+  <div class="link"></div>
+
+  <section>
+    <p class="label"><b style="color:var(--data)">04</b>Tools and data</p>
+    <div class="bottom">
+      <div class="card">
+        <h3><span class="dot" style="color:var(--data)"></span>Scripts · MCPs · CLIs</h3>
+        <p>Ticket state, scoped checks, review rounds and outcomes. GitHub, Jira and Confluence through their own tools.</p>
+      </div>
+      <div class="card">
+        <h3><span class="dot" style="color:var(--data)"></span>Where it lands</h3>
+        <div class="datarow">
+          <div class="datum"><b>Client repos</b><span>services and frontends</span></div>
+          <div class="datum"><b>Tickets · docs</b><span>requirements in, decisions back</span></div>
+          <div class="datum"><b>PRs · CI</b><span>full suite runs here</span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <div class="legend">
+    <div><span class="num" style="background:var(--orch)">1</span>the orchestrator never edits code</div>
+    <div><span class="num" style="background:var(--review)">2</span>Codex never commits or pushes</div>
+    <div><span class="num" style="background:var(--gate)">3</span>nothing ships without a CLEAN receipt</div>
+  </div>
+  <p class="eyebrow" style="margin-top:28px"><a href="https://github.com/moiz-imran/agent-workflow" style="color:var(--mute)">github.com/moiz-imran/agent-workflow</a></p>
+</div>
+</body></html>
