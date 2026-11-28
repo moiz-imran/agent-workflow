@@ -1,6 +1,6 @@
 # agent-workflow
 
-How I run ticket work across Claude and Codex: an orchestrator that decides, Claude builders that write the code, fresh Codex reviewers that check it, and scripts that refuse to let anything move on until the evidence is there. It grew out of my talk **[Building Agent Workflows for Better Code](https://moiz-imran.github.io/agent-workflow/deck/)** and has been used on real client tickets since.
+How I run ticket work across Claude and Codex: an orchestrator that decides, Claude builders that write the code, fresh Codex reviewers that check it, and scripts that refuse to let anything move on until the evidence is there. I use it on real client tickets.
 
 [![The stack: orchestrator, investigator, builder, review round and gates](stack/stack.gif)](https://moiz-imran.github.io/agent-workflow/stack/)
 
@@ -40,10 +40,10 @@ Use it when the work is big enough to justify the handoffs: real decisions, seve
 | [`templates/`](templates/) | `map.md`, `decisions.md`, review ledger, review guide and the hook snippets. |
 | [`docs/scratch-files.md`](docs/scratch-files.md) | Each scratch file, who writes it and what it holds. |
 | [`docs/hosts.md`](docs/hosts.md) | Running it in plain Claude Code, with T3 Code and Orca as examples of adapting it to an orchestrator app. |
-| [`examples/document-followers/`](examples/document-followers/) | The talk's running example, worked end to end (from the first, two-agent version). |
+| [`examples/document-followers/`](examples/document-followers/) | A ticket worked end to end: moving a document shouldn't lose its followers. From the first, two-agent version. |
 | [`eval/`](eval/README.md) | The evaluation harness from the first version. |
 | [`stack/`](https://moiz-imran.github.io/agent-workflow/stack/) | The diagram above as a page. |
-| [`deck/`](deck/) | The talk. |
+| [`deck/`](https://moiz-imran.github.io/agent-workflow/deck/) | Slides from my talk *Building Agent Workflows for Better Code*, which presents this workflow. |
 
 ### Scripts
 
@@ -105,7 +105,7 @@ Ticket folders, evidence archives, client add-ons with real names, and `outcomes
 
 ## Related
 
-- [talk-deck](https://github.com/moiz-imran/talk-deck): the skill I used to build the talk.
+- [talk-deck](https://github.com/moiz-imran/talk-deck): the skill I used to build the slides.
 
 ## License
 
