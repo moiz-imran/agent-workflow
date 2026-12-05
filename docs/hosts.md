@@ -47,6 +47,12 @@ Orca runs agents as supervised workers in terminals and chats, with its own `orc
 - **Finish:** Orca wakes the coordinator; end the turn and never poll.
 - **Nesting works:** a controller worker can start its own reviewer worker, and Orca records the reviewer as a child task and wakes the controller with its result.
 - **Hooks:** the `Bash` matcher already sees `orca` commands; `review-gate.py` reads a brief from `--spec`, `--body` or `--prompt` and from `--spec-file` or `--body-file`.
+- **Next step:** `pipeline.py next --ticket <ticket>` prints the `worker-start` or `send` line for the next phase, with `--task-title` and `--deps` on the previous phase's task. Run it, then record the ids with the `pipeline.py set` command it prints, and end the turn.
+- **Decision gates:** when the user must decide, open a gate on the blocked task with `orca orchestration gate-create --task <id> --question "<question>" --options '["<option>", …]'`. The user answers in Orca or in chat. Close a chat answer with `gate-resolve --id <gate> --resolution "<answer>"`, and record it in `decisions.md`.
+- **Board:** move each ticket's workspace as it goes with `orca worktree set --worktree path:<checkout> --workspace-status <status>`: `in-progress` when the builder starts, `in-review` at the first review round, `completed` after the human review's `APPROVED` row. Link the ticket and PR with `orca reference add <ticket URL> <PR URL> --worktree path:<checkout>`.
+- **Earlier threads:** before you ask the user what an earlier thread decided, search it with `orca search "<words>" --scope conversation`.
+- **Your read:** `review-gate.py guide` writes the Diff Tour file and opens it. `orca file open-changed --worktree path:<checkout>` opens the changed files as diff tabs beside it.
+- **Plugins and automations:** [`adapters/orca/`](../adapters/orca/README.md) has Workflow Guard (enforces the model and effort rules on every launch), Diff Tour, Ticket Board and the precheck script for three automations. A launch that Workflow Guard refuses comes back as `agent_session_operation_unknown`. Check `orca plugin logs local.workflow-guard` for `denied` before you retry, then fix the flags.
 - **Sandbox:** Orca starts Codex with approvals and sandbox bypassed unless Codex's permissions are set to use its own settings. Set that, and give Codex a workspace-write sandbox in `~/.codex/config.toml` so workers can write to the checkout and `/tmp` without prompts:
   ```toml
   sandbox_mode = "workspace-write"

@@ -57,6 +57,8 @@ Return compact evidence-backed findings and one JSON summary; omit the walkthrou
 
 ## Workflow
 
+**A Codex worker does the review in standalone mode too, unless the user says otherwise in this request.** Codex has no network, so you do the fetching: steps 1, 3 and 4, writing the diff, file list, prior reviews and replies, and design-doc excerpts (with page versions) to a scratch file, and running `git fetch origin <head SHA>` in a local checkout of the repo. Then one read-only Codex worker, started through the Codex route your `CLAUDE.md` gives for this host, does steps 2 and 5 from that file and `git show <head SHA>:<path>` (an exception to the local-read guardrail). The brief names the PR, head and base SHAs, checkout, scratch file, add-on path and any `Related:` checkouts. Check its findings against the cited code, then do steps 6 and 7 yourself; the worker never writes to GitHub. If Codex is unavailable or the delegation fails, stop and tell the user. Internal mode is unaffected.
+
 ### 1. Resolve the PR
 - A number or URL given: use it. A bare number uses `gh repo view --json nameWithOwner --jq '.nameWithOwner'`; a short `repo#number` maps through the add-on's repo table.
 - No argument: `gh pr view --json number,url`. If ambiguous, ask (manual) or report incomplete (internal).
@@ -128,11 +130,11 @@ Internal mode skips this section entirely.
 ## Severity
 
 - **Blocking:** correctness bug, data loss or corruption, security issue, broken contract, drift from a documented design contract, or a hard violation of a repo "follow these" rule or a **(Blocking)** baseline rule.
-- **Should-fix:** a real problem with a clear fix; not strictly merge-blocking. Naming and convention drift is always at least Should-fix.
-- **Nit:** style, readability or minor reuse; optional.
+- **Should-fix:** a real problem with a clear fix; not strictly merge-blocking. It breaks a written rule (baseline, repo or add-on), drifts from a convention the codebase already follows, or leaves behaviour fragile on a realistic path. Naming and convention drift is always at least Should-fix.
+- **Nit:** style, readability or minor reuse; optional. Prefix the comment with `Nit:`. A different way of writing the code that no written rule or existing convention prefers is a Nit, however strongly you'd write it otherwise.
 - **Question:** you're unsure; ask rather than assert.
 
-Bias toward fewer, high-confidence findings on a quick pass. **Prefer posting to withholding:** a concern with a concrete fix goes inline as Should-fix with "if this is intentional, let me know why". Keep **Question** for cases where no fix can be proposed without more context.
+The bar for approval is that the change improves the code's health, not that it is how you would have written it. Bias toward fewer, high-confidence findings on a quick pass. **Prefer posting to withholding:** a concern with a concrete fix is posted with "if this is intentional, let me know why", as Should-fix when it meets the bar above and as a Nit otherwise. Keep **Question** for cases where no fix can be proposed without more context.
 
 ## Verify before you assert: trace the whole call path
 

@@ -2,7 +2,7 @@
 
 How I run ticket work across Claude and Codex: an orchestrator that decides, Claude builders that write the code, fresh Codex reviewers that check it, and scripts that refuse to let anything move on until the evidence is there. I use it on real client tickets.
 
-[![The stack: orchestrator, investigator, builder, review round and gates](stack/stack.gif)](https://moiz-imran.github.io/agent-workflow/stack/)
+[![The workflow: orchestrator, investigator, builder, review round, self review and gates](stack/stack.gif)](https://moiz-imran.github.io/agent-workflow/stack/)
 
 It isn't a framework. It's a playbook, a few skills, standards files, templates and some standard-library Python scripts wired in as hooks.
 
@@ -40,6 +40,7 @@ Use it when the work is big enough to justify the handoffs: real decisions, seve
 | [`templates/`](templates/) | `map.md`, `decisions.md`, review ledger, review guide and the hook snippets. |
 | [`docs/scratch-files.md`](docs/scratch-files.md) | Each scratch file, who writes it and what it holds. |
 | [`docs/hosts.md`](docs/hosts.md) | Running it in plain Claude Code, with T3 Code and Orca as examples of adapting it to an orchestrator app. |
+| [`adapters/orca/`](adapters/orca/README.md) | Orca plugins: a guard for the model and effort rules, a Diff Tour editor for your read, a ticket board, and prechecks for the automations. |
 | [`examples/document-followers/`](examples/document-followers/) | A ticket worked end to end: moving a document shouldn't lose its followers. From the first, two-agent version. |
 | [`eval/`](eval/README.md) | The evaluation harness from the first version. |
 | [`stack/`](https://moiz-imran.github.io/agent-workflow/stack/) | The diagram above as a page. |
@@ -53,7 +54,10 @@ Use it when the work is big enough to justify the handoffs: real decisions, seve
 | `checks.py` | Runs a repo's lint, type check and the unit tests that touch the change (from `checks.toml`), marks each failure NEW or BASELINE against the base, and writes the receipt. |
 | `round.py` | Saves a review round's snapshot, baseline diff and repair diff; verifies a later tree still matches. |
 | `ticket.py` | `status` (where the ticket is, from files rather than memory), `ready` (the gate before a review), `recurring` (findings that survive repairs). |
+| `pipeline.py` | `next` decides a ticket's next phase from its scratch folder, writes the brief and prints the command that starts it. `status` prints every open ticket's phase as JSON. |
 | `outcomes.py` | Appends validated per-round rows and summarises rounds, findings and human review across tickets. |
+| `usage.py` | Adds up a ticket's Claude and Codex token use from the local transcripts. `--save` appends it to `usage.csv` before the transcripts go. |
+| `probe.py` | Replays one read-only review on past snapshots where a human later found a bug, to test whether a rubric or skill change would have caught it. |
 | `fieldrefs.py` | Lists every writer and reader of a stored field across repos, as a checklist for the investigation. |
 | `raises.py` | Drafts the outcomes an external-service call can return, for the decision that says how each is handled. |
 | `corpus-diff.py` | Runs a parser or matcher over a fixed set of real inputs before and after a repair, so silent behaviour changes show up. |
@@ -75,7 +79,7 @@ You need [Claude Code](https://code.claude.com/docs/en/setup), the [Codex CLI](h
    ```sh
    python3 -I ~/agent-workflow/bin/review-gate.py test
    ```
-5. **Choose the gated repos** in [`bin/gates.toml`](bin/gates.toml): set `gate_origins` to your organisation (`github.com/your-org/*`). Nothing else is gated.
+5. **Choose the gated repos** in [`bin/gates.toml`](bin/gates.toml). Every repo with an origin is gated by default. Add personal repos to `ignore_origins` or `ignore_paths`, or set `gate_origins` to gate only your organisations (`github.com/your-org/*`).
 6. **Describe each repo's checks** in [`bin/checks.toml`](bin/checks.toml): lint, type check and a unit-test command that takes `{tests}` or `{changed}`.
 7. **Pick a route for child agents** from [`docs/hosts.md`](docs/hosts.md): the Codex plugin or `codex exec` in plain Claude Code, or your orchestrator app's own delegation.
 8. **Optional, per client:** copy [`clients/example/review.md`](clients/example/review.md) to `clients/<origin owner>/review.md`. Without one, reviews use the generic rubric and the baselines in `standards/`.

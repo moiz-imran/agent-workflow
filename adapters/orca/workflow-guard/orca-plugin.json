@@ -1,0 +1,19 @@
+{
+  "manifestVersion": 2,
+  "id": "workflow-guard",
+  "name": "Workflow Guard",
+  "version": "0.1.0",
+  "description": "Enforces the agent workflow's model and effort rules on every Orca launch, keeps Codex out of the review-controller role, and logs agent status changes.",
+  "engines": { "orca": ">=1.4.248" },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "capabilities": [{ "kind": "agent:read" }],
+  "contributes": {
+    "hooks": [
+      { "event": "agent.launch.before", "onError": "deny" },
+      { "event": "agent.prompt.before", "onError": "deny" }
+    ],
+    "events": [{ "on": "agent.status.changed" }]
+  }
+}

@@ -4,6 +4,8 @@
 # {tests} expands to the test files under test_root that touch the change; the full suite runs in CI.
 # {changed} expands to every changed file that still exists (for `vitest related`).
 # Commands run without a shell: no pipes or &&; wrap those in a repo script.
+# {tests} selection follows Python imports. A non-Python repo (no .venv needed when no command uses
+# {python}) gives its own scoped test command, e.g. unit = "npx vitest related --run {changed}".
 
 [billing-service]   # a Python service
 lint = "{python} -m ruff check -q src/ tests/"

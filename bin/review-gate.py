@@ -11,7 +11,9 @@ No arguments: the hook. It blocks
     `ticket.py ready` passes for every `Checkout:` line. The brief needs `Ticket: <ticket>`,
     one `Checkout: <path>` per repo, and `Final: yes` for the final review. A
     `Gate skip: <user's reason>` line overrides.
-receipt --ticket T: record the current working tree as CLEAN (run by the review controller).
+receipt --ticket T: record the current working tree as CLEAN (run by the review controller). After a
+         CLEAN round, a Minor/Nit polish keeps the receipt when the ledger's last lines carry
+         `Polish: <CLEAN tree> -> <current tree>`, the diff is at most POLISH_CAP lines and checks.py passed.
 archive: copy ticket scratch folders to ~/agent-workflow/clients/<origin owner>/tickets/ and
          rebuild each client's outcomes.csv and the combined ~/agent-workflow/outcomes.csv.
 guide --ticket T: render /tmp/T/review-guide.json + the diff into review.html and pr.md.
@@ -65,7 +67,7 @@ def gated(top, origin):
     return not any(fnmatch(p, os.path.expanduser(pat)) or fnmatch(p, os.path.realpath(os.path.expanduser(pat)))
                    for pat in CONFIG.get("ignore_paths", []) for p in paths)
 HEADER = ("date,ticket,repo,round,snapshot,blocking,should_fix,accepted,rejected,"
-          "repair_regressions,status,human_changes_requested,human_bugs_found\n")
+          "repair_regressions,status,human_changes_requested,human_bugs_found,pr_lines,workflow\n")
 
 
 def git(cwd, *args, env=None):
@@ -166,6 +168,17 @@ def pytest_runs(command, cwd):
     return found
 
 
+def weak_reason(skip, var):
+    """Why a skip reason doesn't count, or None. It must say why (3+ words); a "standing rule" says where
+    it was approved (a date or a decisions.md D-number). A bare `1` explains nothing."""
+    if len(re.findall(r"[A-Za-z]{2,}", skip)) < 3:
+        return (f"Gate: {var}={skip!r} doesn't say why. Use the user's reason in a few words, "
+                f'e.g. {var}="user approved: docs-only change after CLEAN round 4".')
+    if re.search(r"standing rule", skip, re.I) and not re.search(r"\d{4}-\d\d-\d\d|\bD\d+\b", skip):
+        return f"Gate: {var} cites a standing rule; name where it was approved (a date or the decisions.md D-number)."
+    return None
+
+
 def pytest_problem(cwd, skip, targets, command):
     try:
         top = git(cwd, "rev-parse", "--show-toplevel")
@@ -179,6 +192,8 @@ def pytest_problem(cwd, skip, targets, command):
            for t in targets):
         return None
     if skip:
+        if weak := weak_reason(skip, "PYTEST_GATE_SKIP"):
+            return weak
         with open(ROOT / "gate-overrides.log", "a") as log:
             log.write(f"{time.strftime('%FT%TZ', time.gmtime())}\tpytest\t{origin}\t{skip}\t{command}\n")
         return None
@@ -226,6 +241,8 @@ def dispatch_problem(text):
         return None
     line = lambda key: re.findall(rf"^\s*{key}:\s*(.+?)\s*$", text, re.M | re.I)
     if skip := line("Gate skip"):
+        if weak := weak_reason(skip[0], "Gate skip"):
+            return weak
         with open(ROOT / "gate-overrides.log", "a") as log:
             log.write(f"{time.strftime('%FT%TZ', time.gmtime())}\treview-dispatch\t{skip[0]}\t{text[:200]!r}\n")
         return None
@@ -316,6 +333,41 @@ def ledger_problem(text, tree):
     return None
 
 
+POLISH_CAP = 80  # ponytail: changed lines a post-CLEAN Minor/Nit polish may hold; raise it if real polishes hit it
+POLISH = re.compile(r"^Polish: ([0-9a-f]{40}) -> ([0-9a-f]{40})\s*$", re.M)
+
+
+def polish_problem(cwd, text, tree, origin, checks):
+    """Why tree can't take over the CLEAN receipt of the tree it polishes, or None."""
+    heads = ROUND.findall(text)
+    tail = text[text.rindex(heads[-1]):] if heads else text
+    found = POLISH.findall(tail)
+    if not found:
+        return "no `Polish: <CLEAN tree> -> <current tree>` line after the last round"
+    old, new = found[-1]
+    if new != tree:
+        return f"the Polish line names {new[:12]}, not the current tree {tree[:12]}"
+    try:
+        r = json.loads((RECEIPTS / old).read_text())
+    except (OSError, ValueError):
+        return f"the polished tree {old[:12]} has no CLEAN receipt"
+    if origin_key(r.get("repo") or "") != origin_key(origin):
+        return f"the receipt for {old[:12]} is from another repository"
+    if r.get("polish_of"):
+        return "that tree is already a polish: one polish per CLEAN round, so run a full review"
+    rows = [line.split("\t") for line in git(cwd, "diff", "--numstat", old, tree).splitlines()]
+    n = sum(POLISH_CAP + 1 if a == "-" else int(a) + int(b) for a, b, *_ in rows)  # binary files count as over the cap
+    if n > POLISH_CAP:
+        return f"the polish changes {n} lines (cap {POLISH_CAP}): send it as a repair with a delta and a final full review"
+    try:
+        c = json.loads(Path(checks).read_text())
+    except (OSError, ValueError):
+        return f"no checks receipt at {checks}"
+    if c.get("tree") != tree or not c.get("ok"):
+        return f"checks.py has not passed on {tree[:12]}: run it on the polished code"
+    return None
+
+
 def has_receipt(tree, origin):
     """A CLEAN receipt for this tree, written in the same repository."""
     try:
@@ -332,13 +384,19 @@ def receipt(ticket):
     others = sorted((SCRATCH / ticket).glob("*-review-ledger.md"))
     if not ledger.exists() and len(others) == 1:
         ledger = others[0]  # ponytail: checkout folder name may differ from the ledger's repo name
-    why = ledger_problem(ledger.read_text(), tree) if ledger.exists() else f"no ledger at {ledger}"
+    text = ledger.read_text() if ledger.exists() else ""
+    why = ledger_problem(text, tree) if ledger.exists() else f"no ledger at {ledger}"
+    origin, extra = git(os.getcwd(), "remote", "get-url", "origin"), {}
+    if why and POLISH.search(text):
+        checks = SCRATCH / ticket / "checks" / f"{repo.lower()}-result.json"
+        if polish := polish_problem(os.getcwd(), text, tree, origin, checks):
+            sys.exit(f"No receipt: {polish}.")
+        why, extra = None, {"polish_of": POLISH.findall(text)[-1][0]}
     if why:
         sys.exit(f"No receipt: {why}. Label every round full or delta and end with a full review of this tree.")
     RECEIPTS.mkdir(exist_ok=True)
     (RECEIPTS / tree).write_text(json.dumps({
-        "ticket": ticket, "repo": git(os.getcwd(), "remote", "get-url", "origin"),
-        "at": time.strftime("%FT%TZ", time.gmtime())}))
+        "ticket": ticket, "repo": origin, "at": time.strftime("%FT%TZ", time.gmtime())} | extra))
     print(tree)
 
 
@@ -364,6 +422,8 @@ def problem(cwd, skip, command):
     except subprocess.CalledProcessError:
         pass
     if skip:
+        if weak := weak_reason(skip, "REVIEW_GATE_SKIP"):
+            return weak
         with open(ROOT / "gate-overrides.log", "a") as log:
             log.write(f"{time.strftime('%FT%TZ', time.gmtime())}\t{origin}\t{tree}\t{skip}\t{command}\n")
         return None
@@ -450,6 +510,7 @@ def guide(ticket):
         {**notes.get(p, {"why": "Not in the guide."}), "path": p, "diff": files[p], "skim": p in skim} for p in paths]}
     blob = json.dumps(data).replace("</", "<\\/")
     (folder / "review.html").write_text(GUIDE_HTML.replace("__DATA__", blob))
+    tour = write_tour(cwd, ticket, data)
     pr = [f"## What changed\n\n{g['summary']}\n\n## Reading order\n"]
     pr += [f"{i}. `{f['path']}`: {f['why']}" for i, f in enumerate(g.get("order", []), 1)]
     if skim:
@@ -470,9 +531,34 @@ def guide(ticket):
               ("decisions.md", "review-guide.json", "review.html", "pr.md", "outcomes.csv"))]:
         if f.exists(): shutil.copy2(f, keep)
     if (RECEIPTS / tree).exists(): shutil.copy2(RECEIPTS / tree, keep / "receipt.json")
-    print(folder / "review.html", folder / "pr.md", keep, sep="\n")
-    if sys.platform == "darwin":
+    print(folder / "review.html", folder / "pr.md", keep, tour, sep="\n")
+    # In Orca the Diff Tour plugin opens the tour as a tab in this checkout; elsewhere the page opens in the browser.
+    if os.environ.get("ORCA_ENVIRONMENT") and shutil.which("orca"):
+        subprocess.run(["orca", "file", "open", str(tour)], cwd=cwd, check=False)
+    elif sys.platform == "darwin":
         subprocess.run(["open", str(folder / "review.html")], check=False)
+
+
+TOUR_DIR = Path(".orca") / "difftour"
+
+
+def write_tour(cwd, ticket, data):
+    """Write the guide for the Diff Tour plugin into the checkout, hidden from git.
+
+    Orca opens only files inside a worktree. The folder goes in .git/info/exclude, so `git add -A`
+    (and with it the receipt's tree hash) never sees it. The reviewer's comments survive a re-run;
+    the verdict does not, because it was for the old snapshot.
+    """
+    exclude = Path(cwd, git(cwd, "rev-parse", "--git-common-dir")) / "info" / "exclude"
+    lines = exclude.read_text().splitlines() if exclude.exists() else []
+    if f"{TOUR_DIR}/" not in lines:
+        exclude.parent.mkdir(parents=True, exist_ok=True)
+        exclude.write_text("".join(f"{x}\n" for x in [*lines, f"{TOUR_DIR}/"]))
+    path = Path(cwd) / TOUR_DIR / f"{ticket}.difftour.json"
+    old = json.loads(path.read_text()) if path.exists() else {}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({**data, "comments": old.get("comments", []), "verdict": None}, indent=2) + "\n")
+    return path
 
 
 GUIDE_HTML = r"""<!doctype html><html lang="en"><head><meta charset="utf-8">
@@ -595,15 +681,21 @@ def selftest():
     assert "Checkout:" in dispatch_problem(orca_briefs(f"orca orchestration worker-start --spec-file {tmp}/brief.md", "/w")[0])
     assert "Checkout:" in dispatch_problem("Run $review-loop round 3 for ABC-1")
     global ROOT, RECEIPTS
-    ROOT, real = Path(tempfile.mkdtemp()), ROOT
+    ROOT, real = Path(tempfile.mkdtemp()), ROOT  # keep the override line out of the real log
     RECEIPTS, real_receipts = ROOT / "receipts", RECEIPTS
     RECEIPTS.mkdir()
     (RECEIPTS / "t1").write_text(json.dumps({"repo": "git@github.com:Client/app.git"}))
-    assert has_receipt("t1", "git@github.com:Client/app.git")
-    assert has_receipt("t1", "https://github.com/Client/app")
+    assert has_receipt("t1", "git@github.com:Client/app.git") and has_receipt("t1", "https://github.com/Client/app")
     assert not has_receipt("t1", "git@github.com:Client/fork.git") and not has_receipt("t2", "x")
-    RECEIPTS = real_receipts  # keep the override line out of the real log
+    RECEIPTS = real_receipts
     assert dispatch_problem("Run review-loop\nGate skip: user said so") is None
+    assert "doesn't say why" in dispatch_problem("Run review-loop\nGate skip: 1")
+    for weak in ("1", "ok", "yes go"):
+        assert weak_reason(weak, "X"), weak
+    for fine in ("dev real run before final review", "user approved: annotation-only mypy fix",
+                 "identical patch, standing rule D63", "standing rule approved 2026-11-24"):
+        assert weak_reason(fine, "X") is None, fine
+    assert "standing rule" in weak_reason("identical patch cherry-picked onto main (standing rule)", "X")
     # archive: files by the recorded origin, else where the ticket was archived before, else unsorted.
     SCRATCH, scratch = ROOT / "tmp", SCRATCH
     for name, origin in (("AB-1", "git@github.com:ClientA/x.git"), ("AB-2", None), ("AB-3", None), ("notes", None)):
@@ -633,7 +725,57 @@ def selftest():
     assert "not labelled" in ledger_problem("## Round 1\nsnapshot abcdef123456\n", t)
     assert "last round" in ledger_problem("## Round 1: full\n## Round 2: delta abcdef123456\n", t)
     assert "snapshot" in ledger_problem("## Round 1: full\nsnapshot 000\n", t)
+    polish_selftest()
+    tour_selftest()
     print("ok")
+
+
+def tour_selftest():
+    with tempfile.TemporaryDirectory() as d:
+        repo = Path(d) / "app"
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "base")
+        (repo / "a.py").write_text("x = 1\n")
+        before = working_tree(repo)
+        path = write_tour(repo, "T-1", {"summary": "s"})
+        assert working_tree(repo) == before  # the receipt's hash ignores the tour
+        path.write_text(json.dumps({"comments": [{"id": "c1", "text": "fix"}], "verdict": "ship"}))
+        write_tour(repo, "T-1", {"summary": "s2"})
+        got = json.loads(path.read_text())
+        assert got["summary"] == "s2" and got["comments"][0]["id"] == "c1" and got["verdict"] is None
+        assert (repo / ".git/info/exclude").read_text().count(".orca/difftour/") == 1
+
+
+def polish_selftest():
+    global RECEIPTS
+    real, origin = RECEIPTS, "git@github.com:Client/app.git"
+    with tempfile.TemporaryDirectory() as d:
+        repo, RECEIPTS = Path(d) / "app", Path(d) / "receipts"
+        RECEIPTS.mkdir()
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "base")
+        (repo / "a.py").write_text("x = 1\n")
+        clean = working_tree(repo)
+        (RECEIPTS / clean).write_text(json.dumps({"repo": origin}))
+        (repo / "a.py").write_text("x = 2  # nit\n")
+        tree = working_tree(repo)
+        checks = Path(d) / "checks.json"
+        checks.write_text(json.dumps({"tree": tree, "ok": True}))
+        ledger = f"## Round 3, d: full\nsnapshot {clean[:12]}\nPolish: {clean} -> {tree}\n"
+        assert polish_problem(repo, ledger, tree, origin, checks) is None
+        assert "no CLEAN receipt" in polish_problem(repo, ledger.replace(clean, "0" * 40), tree, origin, checks)
+        assert "another repository" in polish_problem(repo, ledger, tree, "git@github.com:Client/fork.git", checks)
+        assert "no `Polish" in polish_problem(repo, ledger + "## Round 4, d: delta\n", tree, origin, checks)
+        checks.write_text(json.dumps({"tree": tree, "ok": False}))
+        assert "checks.py" in polish_problem(repo, ledger, tree, origin, checks)
+        checks.write_text(json.dumps({"tree": tree, "ok": True}))
+        (RECEIPTS / clean).write_text(json.dumps({"repo": origin, "polish_of": "f" * 40}))
+        assert "one polish" in polish_problem(repo, ledger, tree, origin, checks)
+        (RECEIPTS / clean).write_text(json.dumps({"repo": origin}))
+        (repo / "a.py").write_text("".join(f"x{i} = {i}\n" for i in range(POLISH_CAP)))
+        big = working_tree(repo)
+        assert "cap" in polish_problem(repo, ledger.replace(tree, big), big, origin, checks)
+    RECEIPTS = real
 
 
 if __name__ == "__main__":
