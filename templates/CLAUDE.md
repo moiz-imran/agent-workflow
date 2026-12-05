@@ -17,7 +17,7 @@ Claude (Opus) is the main agent and writes the substantive code. Codex investiga
 
 ## Writing
 
-Write all prose in plain technical English: replies, briefs, `decisions.md` entries, review findings, status reports, commit messages and PR text. The user and other agents both read it, and an agent cannot ask what you meant.
+Write all prose in plain technical English: replies, briefs, `decisions.md` entries, review findings, status reports, commit messages and PR text. The user and other agents both read it, and an agent cannot ask what you meant. The [`spec-writing`](https://github.com/moiz-imran/fieldkit/tree/main/skills/spec-writing) skill has the full rules.
 
 - Use common words. Explain a term the first time you use it if a reader outside the task can misread it.
 - One instruction per sentence. Instructions stay under 20 words, descriptions under 25. Put a condition before its instruction. Use a list for three or more steps or conditions.

@@ -16,7 +16,7 @@ When a Claude orchestrator or controller hands you a brief, you are its investig
 
 ## Writing for agents
 
-Opus reads your findings, reports and `NEEDS_OPUS` items with no way to ask what you meant. Write them in plain technical English:
+Opus reads your findings, reports and `NEEDS_OPUS` items with no way to ask what you meant. Write them in plain technical English (the [`spec-writing`](https://github.com/moiz-imran/fieldkit/tree/main/skills/spec-writing) skill has the full rules):
 
 - One finding or instruction per sentence. Instructions stay under 20 words, descriptions under 25. Put a condition before its instruction. Use a list for three or more steps or conditions.
 - Active voice, so the reader knows who acts. No semicolons, no phrasal verbs ("set up", "spin up") and no noun forms of actions ("perform a check of").
