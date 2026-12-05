@@ -13,4 +13,4 @@
 | F1 | Should-fix | `src/copy.ts:88` | Copying a document also copies its followers. | Accepted | Skip followers on copy. | `npm test -- copy` passes |
 
 - Checks: `<command>`: pass / fail (output excerpt).
-- Status: <CLEAN | FINDINGS | NEEDS_OPUS | DELTA_PASS | INCOMPLETE>.
+- Status: <CLEAN | FINDINGS | NEEDS_DECISION | DELTA_PASS | INCOMPLETE>.

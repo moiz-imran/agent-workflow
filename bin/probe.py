@@ -10,9 +10,10 @@ cases: reads the combined outcomes.csv. For each human row with human_bugs_found
        CLEAN internal round before it on the same ticket becomes a case. Its tree and base come from
        the archived <repo>-round-N.tree. Fill in `checkout`, `bug` and `match` (regexes a finding
        must hit to count as catching the bug) by hand, then drop cases you can't describe.
-run:   one Codex reviewer per case (gpt-6.2-sol, medium, read-only) on a temporary worktree at the
+run:   one reviewer per case (roles.toml's reviewer, read-only) on a temporary worktree at the
        case's tree. --swap tells it to read the draft wherever a skill or rubric points to the live
        file. Run once with --label live and no swaps, then once with --label draft and the swaps.
+       shortcut: runs reviewers through `codex exec` only; add another agent's CLI here when you use one.
 score: per case and label, whether a finding matched `match` (caught) and how many didn't (other).
 """
 import argparse
@@ -22,6 +23,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import tomllib
 from pathlib import Path
 
 HOME = Path.home() / "agent-workflow"
@@ -29,6 +31,7 @@ COMBINED = HOME / "outcomes.csv"
 OUT = HOME / "probe"
 LEGACY_CLEAN = {"CLEAN", "APPROVE", "approved", "approve"}  # pre-2026-11-19 round labels
 SKILLS = Path.home() / ".codex" / "skills"
+REVIEWER = tomllib.loads((Path(__file__).resolve().parent / "roles.toml").read_text())["reviewer"]
 
 
 def num(v):
@@ -95,7 +98,9 @@ def run(a):
     swaps = [s.split("=", 1) for s in a.swap]
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
-    print(f"{len(cases)} Codex review(s), label {a.label}")
+    if REVIEWER["agent"] != "codex":
+        sys.exit(f"probe.py runs reviewers with codex exec; roles.toml's reviewer is {REVIEWER['agent']}")
+    print(f"{len(cases)} review(s) by {REVIEWER['model']}, label {a.label}")
     for c in cases:
         dest = out / f"{c['ticket']}-{c['repo']}-r{c['round']}.{a.label}.json"
         if dest.exists():
@@ -111,7 +116,7 @@ def run(a):
             print(f"skip {c['ticket']}: {e.stderr.strip()[:200]}")
             continue
         try:
-            r = subprocess.run(["codex", "exec", "-m", "gpt-6.2-sol", "-c", 'model_reasoning_effort="medium"',
+            r = subprocess.run(["codex", "exec", "-m", REVIEWER["model"], "-c", f'model_reasoning_effort="{REVIEWER["effort"]}"',
                                 "-s", "read-only", "-C", wt, "-o", str(dest), "-"],
                                input=brief(c, wt, swaps), text=True, capture_output=True, timeout=3600)
             print(f"{'done' if r.returncode == 0 else 'FAILED'} {dest.name}")

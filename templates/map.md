@@ -33,6 +33,6 @@ npm test -- path/to/file.test.ts
 
 - Anything you couldn't confirm, and how to confirm it.
 
-## NEEDS_OPUS
+## NEEDS_DECISION
 
 1. **<decision>.** Options: A / B. Recommend A because …

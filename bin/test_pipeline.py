@@ -90,7 +90,7 @@ def main():
         code, ph, _, _, lines = P.plan("TST-1", folder, s, False)
         assert ph == "review r3" and "Final: yes" in lines, (ph, lines)
         with open(folder / "outcomes.csv", "a") as f:
-            f.write(row(3, "NEEDS_OPUS"))
+            f.write(row(3, "NEEDS_DECISION"))
         assert phase() == (2, "decide")
         with open(folder / "outcomes.csv", "a") as f:
             f.write(row(4, "CLEAN"))
@@ -100,7 +100,7 @@ def main():
         assert (code, ph, name) == (0, "build", "build-other-repo") and f"Checkout: {other}" in lines \
             and f"Related: {repo}" in lines and f"Checkout: {repo}" not in lines \
             and "demo-repo already passed review" in lines[-1], lines
-        cmd = P.start(Path("b.md"), "t", P.OPUS, s2, where=f"path:{other}")
+        cmd = P.start(Path("b.md"), "t", P.role("builder"), s2, where=f"path:{other}")
         assert f"--worktree path:{other}" in cmd, cmd
 
         # a Minor/Nit polish after CLEAN keeps the repo done once review-gate.py wrote its receipt

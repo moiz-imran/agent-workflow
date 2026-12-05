@@ -28,5 +28,5 @@ A ticket that changes one of these checks its contract against the other; review
 ## Design docs
 
 - Source: where design pages live (a wiki through its MCP tools, or the repo's `docs/`).
-- Codex reviewers may have no network, so the orchestrator fetches the relevant pages first and puts excerpts and page versions in the brief.
+- Reviewers may have no network, so the orchestrator fetches the relevant pages first and puts excerpts and page versions in the brief.
 - A change that departs from a design page needs a decision in `decisions.md`.

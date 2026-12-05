@@ -4,9 +4,9 @@ Each ticket gets one folder outside every repo: `/tmp/<ticket>/`. Every agent on
 
 | File | Written by | What it holds | Template |
 |---|---|---|---|
-| `map.md` | Investigator (Codex) | The investigation handoff: pinned base, `path:line` evidence, current behaviour, every writer and reader of stored data the ticket changes (from `fieldrefs.py`), options with a recommendation, check commands, and a closing `NEEDS_OPUS` list. Skipped for a small ticket. | [map.md](../templates/map.md) |
-| `decisions.md` | Orchestrator | Binding decisions `D1`, `D2`…, one per `NEEDS_OPUS` item. Briefs cite them by number. Dropping or deferring a requirement needs the user's `Approved by user <date>`. | [decisions.md](../templates/decisions.md) |
-| `plan-review.md` | Plan reviewer (fresh Claude subagent) | Missed writers and readers, unhandled failure modes and gaps between the decisions and the ticket's intent, before coding starts. | — |
+| `map.md` | Investigator | The investigation handoff: pinned base, `path:line` evidence, current behaviour, every writer and reader of stored data the ticket changes (from `fieldrefs.py`), options with a recommendation, check commands, and a closing `NEEDS_DECISION` list. Skipped for a small ticket. | [map.md](../templates/map.md) |
+| `decisions.md` | Orchestrator | Binding decisions `D1`, `D2`…, one per `NEEDS_DECISION` item. Briefs cite them by number. Dropping or deferring a requirement needs the user's `Approved by user <date>`. | [decisions.md](../templates/decisions.md) |
+| `plan-review.md` | Plan reviewer (fresh subagent of the orchestrator's host) | Missed writers and readers, unhandled failure modes and gaps between the decisions and the ticket's intent, before coding starts. | — |
 | `checks/<repo>-result.json` | `checks.py` | The checks receipt: the tree it ran on, pass or fail, NEW vs BASELINE failures. `round.py save` and `ticket.py ready` refuse without a passing one for the current tree. | — |
 | `<repo>-baseline.diff` | `round.py save` | `git diff --binary <base> -- .`, saved before each review round. | — |
 | `<repo>-round-<n>.diff` | `round.py save` / builder | The repair since the last reviewed snapshot: all a delta review reads besides the findings and the callers it touches. | — |
@@ -36,7 +36,7 @@ Everyone works from the current answer, and anyone can see how it got there. Bri
 date,ticket,repo,round,snapshot,blocking,should_fix,accepted,rejected,repair_regressions,status,human_changes_requested,human_bugs_found,pr_lines,workflow
 ```
 
-`status` is one of `CLEAN`, `FINDINGS`, `NEEDS_OPUS`, `DELTA_PASS` or `INCOMPLETE`; `outcomes.py add` rejects anything else. `outcomes.py add` fills in `workflow`, a hash of the playbook, tools, standards, client rubrics and review skills, so you can compare results before and after a workflow change. Internal rounds leave the three human columns empty. After the PR's human review, the orchestrator appends a row with `round` set to `human`, `status` set to `APPROVED`, `CHANGES_REQUESTED` or `NO_REVIEW`, and those three filled in. `pr_lines` is the PR's added plus deleted lines. `usage.py --ticket <ticket> --save` then records the ticket's token use in `usage.csv`. When the same kind of human comment appears twice, that's a rule missing from your standards. `outcomes.py stats --since <date>` summarises rounds, findings and human results across tickets.
+`status` is one of `CLEAN`, `FINDINGS`, `NEEDS_DECISION`, `DELTA_PASS` or `INCOMPLETE`; `outcomes.py add` rejects anything else. `outcomes.py add` fills in `workflow`, a hash of the playbook, tools, standards, client rubrics and review skills, so you can compare results before and after a workflow change. Internal rounds leave the three human columns empty. After the PR's human review, the orchestrator appends a row with `round` set to `human`, `status` set to `APPROVED`, `CHANGES_REQUESTED` or `NO_REVIEW`, and those three filled in. `pr_lines` is the PR's added plus deleted lines. `usage.py --ticket <ticket> --save` then records the ticket's token use in `usage.csv`. When the same kind of human comment appears twice, that's a rule missing from your standards. `outcomes.py stats --since <date>` summarises rounds, findings and human results across tickets.
 
 ## Keeping evidence
 

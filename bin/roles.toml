@@ -1,0 +1,40 @@
+# Which agent takes each role. The playbook names roles only; this file names the agents.
+#
+#   agent   the CLI your host starts (claude, codex, gemini, …), as `--agent` takes it
+#   model   the model it runs
+#   effort  its default effort
+#   efforts optional: other efforts the Orca workflow guard allows for this model
+#
+# pipeline.py builds every worker command from this file. The Orca workflow guard allows only the
+# models listed here, and starts no one but review_controller's agent as the review controller.
+# These are my choices: Claude decides and writes, Codex reads and reviews. Any mix works, but
+# give the reviewer a different model from the builder, so review doesn't share the builder's blind spots.
+
+[orchestrator]  # the thread you talk to; nothing starts it, so this entry is for the guard and the docs
+agent = "claude"
+model = "claude-opus-5-5"
+effort = "medium"
+efforts = ["high"]
+
+[investigator]
+agent = "codex"
+model = "gpt-6.2-sol"
+effort = "medium"
+efforts = ["low"]
+
+[builder]
+agent = "claude"
+model = "claude-opus-5-5"
+effort = "medium"
+efforts = ["high"]
+
+[review_controller]
+agent = "claude"
+model = "claude-opus-5-5"
+effort = "medium"
+
+[reviewer]
+agent = "codex"
+model = "gpt-6.2-sol"
+effort = "medium"
+efforts = ["low"]

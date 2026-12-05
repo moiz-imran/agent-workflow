@@ -12,8 +12,10 @@ It makes next's decision but writes nothing.
 init writes /tmp/<ticket>/pipeline.json. next reads the scratch folder (map.md, plan-review.md,
 decisions.md, ledgers, outcomes.csv, checks receipts, saved rounds), prints the phase and why,
 writes that phase's brief to /tmp/<ticket>/briefs/ and prints the Orca command to run. A phase
-that needs the orchestrator or the user (plan review, NEEDS_OPUS, a recurring finding) prints
+that needs the orchestrator or the user (plan review, NEEDS_DECISION, a recurring finding) prints
 STOP and what to do instead. Exit 0 = a command to run, 2 = STOP, 3 = done (CLEAN everywhere).
+
+The agent, model and effort for each role come from roles.toml next to this script.
 
 Each repo gets its own builder, started in that repo's Orca workspace (`--worktree path:<checkout>`).
 Repos go one at a time in --repo order: build, review rounds, CLEAN, then the next repo's builder.
@@ -27,6 +29,7 @@ import json
 import re
 import sys
 import time
+import tomllib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -35,8 +38,15 @@ import ticket as T  # noqa: E402
 RECEIPTS = Path("/tmp").resolve() / "agent-review-receipts"  # review-gate.py writes these
 OVERRIDES = Path.home() / "agent-workflow" / "gate-overrides.log"  # review-gate.py logs each approved skip here
 
-CODEX = "--agent codex --model gpt-6.2-sol --effort medium"
-OPUS = "--agent claude --model claude-opus-5-5 --effort medium"
+ROLES = tomllib.loads((Path(__file__).resolve().parent / "roles.toml").read_text())
+
+
+def role(name):
+    """The worker-start flags for a role in roles.toml."""
+    r = ROLES[name]
+    return f"--agent {r['agent']} --model {r['model']} --effort {r['effort']}"
+
+
 PLAYBOOK = "~/agent-workflow/ticket-workflow.md"
 
 
@@ -120,7 +130,7 @@ def plan(ticket, folder, s, final, write=True):
     if not s["small"] and not m.exists():
         return 0, "investigate", "no map.md", "investigate", h + [
             "Role: investigator (read-only). Write map.md as the playbook's Scratch files section says, "
-            "including the fieldrefs.py checklist for every stored field the ticket changes, and end with the NEEDS_OPUS list."]
+            "including the fieldrefs.py checklist for every stored field the ticket changes, and end with the NEEDS_DECISION list."]
     if m.exists():
         unmarked = sum(1 for line in m.read_text().splitlines() if re.match(r"\s*- \[ \]", line))
         if unmarked:
@@ -145,14 +155,14 @@ def plan(ticket, folder, s, final, write=True):
             "and decisions.md. Read the Related checkouts but never edit them: each repo has its own builder. "
             + (f"{', '.join(T.repo_name(o) for o in done)} already passed review (CLEAN): build against its code as it is. "
                if done else "")
-            + "If the cross-repo contract in decisions.md doesn't hold, stop with NEEDS_OPUS. "
+            + "If the cross-repo contract in decisions.md doesn't hold, stop with NEEDS_DECISION. "
             "Before you report: checks.py run, round.py save, ticket.py ready for your checkout. "
-            "Return the ready output, or NEEDS_OPUS items; never decide scope yourself."]
+            "Return the ready output, or NEEDS_DECISION items; never decide scope yourself."]
 
     again = T.recurring(folder)
     if again:
         return 2, "recurring", f"raised in 3+ rounds: {'; '.join(again)}. Find the missing decision and ask the user (decision gate)", None, []
-    if st in ("NEEDS_OPUS", "INCOMPLETE"):
+    if st in ("NEEDS_DECISION", "NEEDS_OPUS", "INCOMPLETE"):  # NEEDS_OPUS: the old label
         return 2, "decide", f"{name} round {n} is {st}: read the ledger at that round and decide (or gate)", None, []
     if st == "FINDINGS":
         ledger = folder / f"{name}-review-ledger.md"
@@ -170,12 +180,12 @@ def plan(ticket, folder, s, final, write=True):
     notes = folder / f"{name}-integrity.md"
     return 0, f"review r{n + 1}", f"{name} is saved and ready", f"review-{name}-r{n + 1}", hr + [
         *(["Final: yes"] if final else []),
-        *([f"Integrity observations: {notes}. Name this file in the Codex reviewer's brief. It lists added skips "
+        *([f"Integrity observations: {notes}. Name this file in the reviewer's brief. It lists added skips "
            "and suppressions, removed tests and changed check config. Each one is a lead to judge, not a finding."]
           if notes.exists() else []),
         f"Role: review controller for round {n + 1} of {name}. Review only the Checkout. Read the Related repos only for context. "
-        "Run the review-loop skill as the controller; start the Codex reviewer with "
-        f"`orca orchestration worker-start --environment local {CODEX} --worktree current --spec-file <its brief>`. "
+        "Run the review-loop skill as the controller; start the reviewer with "
+        f"`orca orchestration worker-start --environment local {role('reviewer')} --worktree current --spec-file <its brief>`. "
         "Record the outcomes row and return one result."]
 
 
@@ -277,7 +287,7 @@ def main():
     print(f"{'STOP' if code == 2 else 'DONE' if code == 3 else 'NEXT'}: {phase} ({why})")
     if name:
         p = brief(folder, name, out)
-        agent = CODEX if phase == "investigate" else OPUS
+        agent = role("investigator" if phase == "investigate" else "review_controller" if phase.startswith("review") else "builder")
         where = f"path:{out[1].removeprefix('Checkout: ')}" if phase == "build" or phase.startswith("review") else "current"
         print(start(p, f"{a.ticket} {phase} {name.removeprefix('build-')}" if phase == "build" else f"{a.ticket} {phase}", agent, s, where=where))
         print(f"then: python3 -I ~/agent-workflow/bin/pipeline.py set --ticket {a.ticket} --task <task id>"

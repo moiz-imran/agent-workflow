@@ -22,7 +22,7 @@ Where both layers cover the same topic, the repo layer wins. A direct contradict
 
 ## Internal review (`--internal`)
 
-For automated rounds, `--internal` takes precedence over the posting, question and attach steps below. Keep all quality, standards, simplicity, prior-round and contract checks inside the delegated Codex worker. This mode reports only: no edits, commits, pushes, GitHub writes (including pending reviews) or verdict questions. Missing inputs or tool access make the round incomplete; report them without interactive questions. Underlying skills inherit these restrictions.
+For automated rounds, `--internal` takes precedence over the posting, question and attach steps below. Keep all quality, standards, simplicity, prior-round and contract checks inside the delegated reviewer worker. This mode reports only: no edits, commits, pushes, GitHub writes (including pending reviews) or verdict questions. Missing inputs or tool access make the round incomplete; report them without interactive questions. Underlying skills inherit these restrictions.
 
 Read the repo instructions, both standards layers and the full source, callers and tests needed to substantiate findings. Read supplied prior internal findings and resolutions and any PR reviews and replies. Full reviews cover the complete current target; targeted repair verification alone cannot establish `complete=true`. Reuse unchanged evidence within a cycle by recorded revision; refresh changed inputs and revalidate contract sources for final acceptance. Keep detailed evidence in the controller's scratch ledger.
 
@@ -88,7 +88,7 @@ If the diff crosses into another repo (request/response types, endpoint paths, q
 
 ## Gather findings
 
-**A Codex worker gathers the findings in every mode, unless the user says otherwise in this request.** Start it through your host's Codex route (`docs/hosts.md` in the agent-workflow repo). If already in Codex, do it here. One self-contained read-only brief: repo, PR number or working-tree target, head and base SHAs, current GitHub user and author, CI result, mode, prior-round context, the add-on path and any `Checkout:`/`Related:` lines. The gatherer never writes to GitHub. If Codex is unavailable or the delegation fails, stop and tell the user.
+**A reviewer worker gathers the findings in every mode, unless the user says otherwise in this request.** Start it as the `reviewer` role in `~/agent-workflow/bin/roles.toml`, through your host's route (`docs/hosts.md` in the agent-workflow repo). If you are already that worker, do it here. One self-contained read-only brief: repo, PR number or working-tree target, head and base SHAs, current GitHub user and author, CI result, mode, prior-round context, the add-on path and any `Checkout:`/`Related:` lines. The gatherer never writes to GitHub. If the reviewer's agent is unavailable or the delegation fails, stop and tell the user.
 
 The gatherer runs all three angles and returns one combined finding set:
 

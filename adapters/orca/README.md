@@ -6,7 +6,7 @@ They show one way to adapt the workflow to an orchestrator app. [`docs/hosts.md`
 | Path | What it is |
 |---|---|
 | [`difftour/`](difftour/README.md) | A custom editor for the review guide that `review-gate.py guide` writes. It shows one stop per file, and saves line comments and a verdict back to the file. |
-| [`workflow-guard/`](workflow-guard/) | Hooks every agent launch. It refuses an off-policy Codex model, effort or Fast tier, adds a missing one, and refuses a Codex prompt that makes Codex the review controller. It logs agent status changes. |
+| [`workflow-guard/`](workflow-guard/) | Hooks every agent launch and enforces [`bin/roles.toml`](../../bin/roles.toml). It refuses a model or effort no role allows, and the Codex Fast tier. It adds a missing model or effort, and refuses a prompt that makes any agent but `review_controller`'s the review controller. It logs agent status changes. |
 | [`ticket-board/`](ticket-board/) | A read-only panel. It shows each open ticket's phase, why it stopped, and its review rounds per repo, from `pipeline.py status`. |
 | [`due.py`](due.py) | Prechecks for the automations below. It exits 0 when there is work and 1 when there is none. |
 
@@ -29,7 +29,7 @@ Orca asks you to approve the plugin's fingerprint on install.
 The plugins expect this repo at `~/agent-workflow`.
 
 - Workflow Guard appends status changes to `~/agent-workflow/agent-status.ndjson`. Change `STATUS_LOG` in `src/worker.ts` to log elsewhere.
-- Workflow Guard holds the allowed Codex model and effort as constants at the top of `src/worker.ts`. Change them there when your policy changes.
+- Workflow Guard reads `~/agent-workflow/bin/roles.toml` at each launch. Change the roles there, not in the plugin. It leaves alone an agent with no role. It can read and add effort only for `claude` and `codex`, so for another agent it checks the model only. Without the file it lets every launch through.
 - Ticket Board runs `pipeline.py status`, `git`, `gh` and `orca`. It reads these environment variables, with the defaults shown:
 
 | Variable | Default |

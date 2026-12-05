@@ -1,6 +1,6 @@
 # agent-workflow
 
-How I run ticket work across Claude and Codex: an orchestrator that decides, Claude builders that write the code, fresh Codex reviewers that check it, and scripts that refuse to let anything move on until the evidence is there. I use it on real client tickets.
+How I run ticket work with AI agents: an orchestrator that decides, builders that write the code, fresh reviewers that check it, and scripts that refuse to let anything move on until the evidence is there. I use it on real client tickets.
 
 [![The workflow: orchestrator, investigator, builder, review round, self review and gates](stack/stack.gif)](https://moiz-imran.github.io/agent-workflow/stack/)
 
@@ -8,14 +8,17 @@ It isn't a framework. It's a playbook, a few skills, standards files, templates 
 
 ## The idea
 
-| Role | Who | Does |
+The workflow names roles, not models. [`bin/roles.toml`](bin/roles.toml) says which agent, model and effort takes each role, so any model can take any role. My defaults are in the second column.
+
+| Role | My default | Does |
 |---|---|---|
-| **Orchestrator** | the Claude thread you talk to | Owns `decisions.md`, every question to you, the gates and the dispatching. Doesn't write or explore product code. |
-| **Investigator** | Codex, read-only | Maps the code before anyone designs: `path:line` evidence, every writer and reader of the data the ticket touches, options, and the open questions (`NEEDS_OPUS`). |
-| **Builder** | a Claude child per phase | Writes the code for one phase and makes every repair in it. Never decides product questions; returns them. |
-| **Review controller** | a fresh Claude child per round | Pins the snapshot, briefs the reviewer, keeps the ledger, records the result. Doesn't review the code itself and can't withdraw a finding. |
+| **Orchestrator** | Claude Opus, the thread you talk to | Owns `decisions.md`, every question to you, the gates and the dispatching. Doesn't write or explore product code. |
+| **Investigator** | Codex, read-only | Maps the code before anyone designs: `path:line` evidence, every writer and reader of the data the ticket touches, options, and the open questions (`NEEDS_DECISION`). |
+| **Builder** | a Claude Opus child per phase | Writes the code for one phase and makes every repair in it. Never decides product questions; returns them. |
+| **Review controller** | a fresh Claude Opus child per round | Pins the snapshot, briefs the reviewer, keeps the ledger, records the result. Doesn't review the code itself and can't withdraw a finding. |
 | **Reviewer** | a fresh Codex child, read-only | Reviews the exact snapshot against the rubrics, standards and decisions. |
 
+- **Review is independent.** Give the reviewer a different model from the builder, so it doesn't share the builder's blind spots.
 - **Decisions** are numbered (`D1`, `D2`…) and keep their history, so every agent works from the same answers. Cutting scope needs your explicit approval.
 - **Review is a loop.** Findings (`F1`…) go back to the builder, a delta review checks each repair, and a final full review on the final snapshot decides `CLEAN`.
 - **Scripts hold the line.** Checks run on the exact tree, rounds are saved with their snapshot, a review can't be sent until `ticket.py ready` passes, and `git push` / `gh pr create` are blocked until the code has a CLEAN receipt. These are PreToolUse hooks in both Claude Code and Codex, so they don't depend on the agent remembering.
@@ -29,18 +32,19 @@ Use it when the work is big enough to justify the handoffs: real decisions, seve
 | Path | What it is |
 |---|---|
 | [`ticket-workflow.md`](ticket-workflow.md) | The playbook: roles, scratch files, plan review, the review cycle, repairs and shipping. |
-| [`templates/CLAUDE.md`](templates/CLAUDE.md) | Standing instructions for Claude: ownership and how to delegate. |
-| [`templates/AGENTS.md`](templates/AGENTS.md) | Standing instructions for Codex as investigator and reviewer. |
+| [`templates/CLAUDE.md`](templates/CLAUDE.md) | Standing instructions for the orchestrator and builders: ownership and how to delegate. |
+| [`templates/AGENTS.md`](templates/AGENTS.md) | Standing instructions for investigators and reviewers. |
 | [`skills/review-loop/`](skills/review-loop/SKILL.md) | The review cycle the controller runs: full review, delta reviews, final review, receipt. |
 | [`skills/be-review/`](skills/be-review/SKILL.md), [`skills/fe-review/`](skills/fe-review/SKILL.md) | Backend and frontend rubrics, for internal rounds and approval-gated PR reviews. |
 | [`skills/review-rubric/`](skills/review-rubric/SKILL.md) | A generic quality rubric, used when no client add-on names one. |
 | [`standards/`](standards/) | Baseline backend and frontend standards. A repo's own docs and a client's rules win over them. |
 | [`clients/example/review.md`](clients/example/review.md) | A client add-on: which rubric per kind of change, severity mapping, standards, related repos, design docs. |
+| [`bin/roles.toml`](bin/roles.toml) | Which agent, model and effort takes each role. |
 | [`bin/`](bin/) | The scripts, below. Python 3.11+, standard library only. |
 | [`templates/`](templates/) | `map.md`, `decisions.md`, review ledger, review guide and the hook snippets. |
 | [`docs/scratch-files.md`](docs/scratch-files.md) | Each scratch file, who writes it and what it holds. |
 | [`docs/hosts.md`](docs/hosts.md) | Running it in plain Claude Code, with T3 Code and Orca as examples of adapting it to an orchestrator app. |
-| [`adapters/orca/`](adapters/orca/README.md) | Orca plugins: a guard for the model and effort rules, a Diff Tour editor for your read, a ticket board, and prechecks for the automations. |
+| [`adapters/orca/`](adapters/orca/README.md) | Orca plugins: a guard that enforces `roles.toml`, a Diff Tour editor for your read, a ticket board, and prechecks for the automations. |
 | [`examples/document-followers/`](examples/document-followers/) | A ticket worked end to end: moving a document shouldn't lose its followers. From the first, two-agent version. |
 | [`eval/`](eval/README.md) | The evaluation harness from the first version. |
 | [`stack/`](https://moiz-imran.github.io/agent-workflow/stack/) | The diagram above as a page. |
@@ -54,7 +58,7 @@ Use it when the work is big enough to justify the handoffs: real decisions, seve
 | `checks.py` | Runs a repo's lint, type check and the unit tests that touch the change (from `checks.toml`), marks each failure NEW or BASELINE against the base, and writes the receipt. |
 | `round.py` | Saves a review round's snapshot, baseline diff and repair diff; verifies a later tree still matches. |
 | `ticket.py` | `status` (where the ticket is, from files rather than memory), `ready` (the gate before a review), `recurring` (findings that survive repairs). |
-| `pipeline.py` | `next` decides a ticket's next phase from its scratch folder, writes the brief and prints the command that starts it. `status` prints every open ticket's phase as JSON. |
+| `pipeline.py` | `next` decides a ticket's next phase from its scratch folder, writes the brief and prints the command that starts it, with the agent and model from `roles.toml`. `status` prints every open ticket's phase as JSON. |
 | `outcomes.py` | Appends validated per-round rows and summarises rounds, findings and human review across tickets. |
 | `usage.py` | Adds up a ticket's Claude and Codex token use from the local transcripts. `--save` appends it to `usage.csv` before the transcripts go. |
 | `probe.py` | Replays one read-only review on past snapshots where a human later found a bug, to test whether a rubric or skill change would have caught it. |
@@ -64,34 +68,35 @@ Use it when the work is big enough to justify the handoffs: real decisions, seve
 
 ## Set it up
 
-You need [Claude Code](https://code.claude.com/docs/en/setup), the [Codex CLI](https://github.com/openai/codex) signed in, Git, and Python 3.11 or newer. macOS and Linux are tested; on Windows, use WSL.
+You need the agents your `roles.toml` names, Git, and Python 3.11 or newer. My defaults use [Claude Code](https://code.claude.com/docs/en/setup) and the [Codex CLI](https://github.com/openai/codex), signed in. macOS and Linux are tested; on Windows, use WSL.
 
 1. **Get this repo** where the scripts and skills expect it:
    ```sh
    git clone https://github.com/moiz-imran/agent-workflow ~/agent-workflow
    ```
-2. **Add the instructions.** Merge [`templates/CLAUDE.md`](templates/CLAUDE.md) into `~/.claude/CLAUDE.md` and [`templates/AGENTS.md`](templates/AGENTS.md) into `~/.codex/AGENTS.md`, then edit them.
-3. **Install the skills** for both agents:
+2. **Choose who takes each role** in [`bin/roles.toml`](bin/roles.toml): an agent, a model and an effort per role.
+3. **Add the instructions.** Merge [`templates/CLAUDE.md`](templates/CLAUDE.md) into the instructions file of the agent you talk to (`~/.claude/CLAUDE.md` for Claude Code). Merge [`templates/AGENTS.md`](templates/AGENTS.md) into the file of each agent that investigates or reviews (`~/.codex/AGENTS.md` for Codex). Then edit them.
+4. **Install the skills** for each agent you use (the Claude and Codex folders here):
    ```sh
    for d in ~/.claude/skills ~/.codex/skills; do mkdir -p $d && cp -R ~/agent-workflow/skills/* $d/; done
    ```
-4. **Add the hooks.** Merge the `hooks` block from [`templates/settings.json`](templates/settings.json) into `~/.claude/settings.json` and [`templates/codex-hooks.json`](templates/codex-hooks.json) into `~/.codex/hooks.json`. Don't replace your files. Then check the gate:
+5. **Add the hooks.** Merge the `hooks` block from [`templates/settings.json`](templates/settings.json) into `~/.claude/settings.json` and [`templates/codex-hooks.json`](templates/codex-hooks.json) into `~/.codex/hooks.json`. Don't replace your files. Another agent needs `review-gate.py` as its own pre-tool hook, or its pushes aren't gated. Then check the gate:
    ```sh
    python3 -I ~/agent-workflow/bin/review-gate.py test
    ```
-5. **Choose the gated repos** in [`bin/gates.toml`](bin/gates.toml). Every repo with an origin is gated by default. Add personal repos to `ignore_origins` or `ignore_paths`, or set `gate_origins` to gate only your organisations (`github.com/your-org/*`).
-6. **Describe each repo's checks** in [`bin/checks.toml`](bin/checks.toml): lint, type check and a unit-test command that takes `{tests}` or `{changed}`.
-7. **Pick a route for child agents** from [`docs/hosts.md`](docs/hosts.md): the Codex plugin or `codex exec` in plain Claude Code, or your orchestrator app's own delegation.
-8. **Optional, per client:** copy [`clients/example/review.md`](clients/example/review.md) to `clients/<origin owner>/review.md`. Without one, reviews use the generic rubric and the baselines in `standards/`.
+6. **Choose the gated repos** in [`bin/gates.toml`](bin/gates.toml). Every repo with an origin is gated by default. Add personal repos to `ignore_origins` or `ignore_paths`, or set `gate_origins` to gate only your organisations (`github.com/your-org/*`).
+7. **Describe each repo's checks** in [`bin/checks.toml`](bin/checks.toml): lint, type check and a unit-test command that takes `{tests}` or `{changed}`.
+8. **Pick a route for child agents** from [`docs/hosts.md`](docs/hosts.md): the Codex plugin or `codex exec` in plain Claude Code, or your orchestrator app's own delegation.
+9. **Optional, per client:** copy [`clients/example/review.md`](clients/example/review.md) to `clients/<origin owner>/review.md`. Without one, reviews use the generic rubric and the baselines in `standards/`.
 
 ## Try it
 
-Ask Claude for something real in a gated repo, for example: *"ABC-12: moving a document shouldn't lose its followers. Investigate first, then fix it."* Then watch for:
+Ask your orchestrator for something real in a gated repo, for example: *"ABC-12: moving a document shouldn't lose its followers. Investigate first, then fix it."* Then watch for:
 
-1. An investigation brief that says read-only, and `/tmp/ABC-12/map.md` ending with `NEEDS_OPUS`.
+1. An investigation brief that says read-only, and `/tmp/ABC-12/map.md` ending with `NEEDS_DECISION`.
 2. The orchestrator asking you, or recording, `D1` in `decisions.md`, and a plan review before coding.
 3. A builder child writing the code, and `checks.py` passing on that tree.
-4. `ticket.py ready` returning `READY`, then a review controller with a Codex reviewer under it, a ledger and a status.
+4. `ticket.py ready` returning `READY`, then a review controller with a reviewer under it, a ledger and a status.
 5. Findings going back to the builder, delta reviews, and a final full review returning `CLEAN`.
 6. `git push` refused until then; `review-gate.py guide --ticket ABC-12` opening the review page.
 
