@@ -79,7 +79,7 @@ You need [Claude Code](https://code.claude.com/docs/en/setup), the [Codex CLI](h
    ```sh
    python3 -I ~/agent-workflow/bin/review-gate.py test
    ```
-5. **Choose the gated repos** in [`bin/gates.toml`](bin/gates.toml): set `gate_origins` to your organisation (`github.com/your-org/*`). Nothing else is gated.
+5. **Choose the gated repos** in [`bin/gates.toml`](bin/gates.toml). Every repo with an origin is gated by default. Add personal repos to `ignore_origins` or `ignore_paths`, or set `gate_origins` to gate only your organisations (`github.com/your-org/*`).
 6. **Describe each repo's checks** in [`bin/checks.toml`](bin/checks.toml): lint, type check and a unit-test command that takes `{tests}` or `{changed}`.
 7. **Pick a route for child agents** from [`docs/hosts.md`](docs/hosts.md): the Codex plugin or `codex exec` in plain Claude Code, or your orchestrator app's own delegation.
 8. **Optional, per client:** copy [`clients/example/review.md`](clients/example/review.md) to `clients/<origin owner>/review.md`. Without one, reviews use the generic rubric and the baselines in `standards/`.

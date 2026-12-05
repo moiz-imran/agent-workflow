@@ -244,7 +244,7 @@ def main():
     assert "open findings: F7 (Blocking)" in out and "rounds with no outcomes row: 3" in out, out
 
     # review-gate.py hook: a review brief is blocked until ticket.py ready passes; full pytest is blocked.
-    gbin = Path(tempfile.mkdtemp()) / "bin"  # a copy whose gates.toml gates every origin, as the shipped one only gates your-org
+    gbin = Path(tempfile.mkdtemp()) / "bin"  # a copy with a fixed gates.toml, so local edits to the shipped one can't change the test
     shutil.copytree(BIN, gbin, ignore=shutil.ignore_patterns("__pycache__"))
     (gbin / "gates.toml").write_text('review_skills = ["review-loop"]\n')
 
