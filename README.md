@@ -109,7 +109,7 @@ Ticket folders, evidence archives, client add-ons with real names, and `outcomes
 
 ## Related
 
-- [talk-deck](https://github.com/moiz-imran/talk-deck): the skill I used to build the slides.
+- [talk-deck](https://github.com/moiz-imran/fieldkit/tree/main/skills/talk-deck): the skill I used to build the slides.
 
 ## License
 
