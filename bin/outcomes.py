@@ -28,11 +28,11 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
-ROUND_STATUS = {"CLEAN", "FINDINGS", "NEEDS_OPUS", "DELTA_PASS", "INCOMPLETE"}
+ROUND_STATUS = {"CLEAN", "FINDINGS", "NEEDS_DECISION", "DELTA_PASS", "INCOMPLETE"}
 HUMAN_STATUS = {"APPROVED", "CHANGES_REQUESTED", "NO_REVIEW"}
-# Labels used before 2026-11-19, folded for stats only; files are not rewritten.
+# Earlier labels, folded for stats only; files are not rewritten. NEEDS_OPUS was renamed 2026-12-05.
 LEGACY = {"REPAIR_REQUIRED": "FINDINGS", "NOT_CLEAN": "FINDINGS", "CHANGES_NEEDED": "FINDINGS",
-          "NEEDS_DECISION": "NEEDS_OPUS", "FINAL_REVIEW_PENDING": "INCOMPLETE", "PUSHED_NO_REVIEW": "NO_REVIEW"}
+          "NEEDS_OPUS": "NEEDS_DECISION", "FINAL_REVIEW_PENDING": "INCOMPLETE", "PUSHED_NO_REVIEW": "NO_REVIEW"}
 REPO_ALIASES = {}  # old short repo names -> directory names, if your history has any
 COMBINED = Path.home() / "agent-workflow" / "outcomes.csv"
 HERE = Path(__file__).resolve().parent

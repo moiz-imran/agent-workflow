@@ -1,51 +1,86 @@
 // Workflow rules CLAUDE.md can only ask for, enforced on every Orca launch and prompt.
-// ponytail: policy is constants here, not plugin settings; change them with the workflow.
+// The policy is ~/agent-workflow/bin/roles.toml: the models each agent may run, their efforts, and who controls review.
 import { appendFile } from 'node:fs/promises'
+import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
 
-const CODEX_MODEL = 'gpt-6.2-sol'
-const CODEX_EFFORTS = ['low', 'medium']
-const CLAUDE_EFFORT = 'medium'
+const ROLES_FILE = join(homedir(), 'agent-workflow', 'bin', 'roles.toml')
 const STATUS_LOG = join(homedir(), 'agent-workflow', 'agent-status.ndjson')
+
+export type Role = { agent: string; model: string; effort: string; efforts?: string[] }
+export type Roles = Record<string, Role>
+
+/** shortcut: reads only `[section]` and `key = "text"` or `key = ["text", …]` lines, the shape roles.toml uses. */
+export function parseRoles(text: string): Roles {
+  const roles: Record<string, Record<string, unknown>> = {}
+  let cur: Record<string, unknown> | null = null
+  for (const raw of text.split('\n')) {
+    const line = raw.replace(/#.*$/, '').trim()
+    const sec = line.match(/^\[([\w.-]+)\]$/)
+    if (sec) cur = roles[sec[1]] = {}
+    const kv = cur && line.match(/^(\w+)\s*=\s*(.+)$/)
+    if (kv) cur![kv[1]] = kv[2].startsWith('[') ? [...kv[2].matchAll(/"([^"]*)"/g)].map((m) => m[1]) : kv[2].replace(/^"|"$/g, '')
+  }
+  return Object.fromEntries(Object.entries(roles).filter(([, r]) => r.agent && r.model && r.effort)) as Roles
+}
+
+function loadRoles(): Roles {
+  try {
+    return parseRoles(readFileSync(ROLES_FILE, 'utf8'))
+  } catch {
+    return {}
+  }
+}
 
 // Orca single-quotes each argument ('-m' 'gpt-6.2-sol'); match on the unquoted form.
 const flag = (command: string, re: RegExp) => command.replace(/'/g, '').match(re)?.[1]?.replace(/^"|"$/g, '')
 const model = (c: string) => flag(c, /(?:^|\s)(?:--model|-m)[=\s]+(\S+)/)
-const codexEffort = (c: string) =>
-  flag(c, /model_reasoning_effort\s*=\s*(\S+)/) ?? flag(c, /(?:^|\s)--reasoning-effort[=\s]+(\S+)/)
-const claudeEffort = (c: string) => flag(c, /(?:^|\s)--effort[=\s]+(\S+)/)
+// The guard can read and add effort only for agents whose effort flag it knows.
+const EFFORT: Record<string, { read: (c: string) => string | undefined; add: (e: string) => string }> = {
+  codex: {
+    read: (c) => flag(c, /model_reasoning_effort\s*=\s*(\S+)/) ?? flag(c, /(?:^|\s)--reasoning-effort[=\s]+(\S+)/),
+    add: (e) => `-c model_reasoning_effort="${e}"`
+  },
+  claude: { read: (c) => flag(c, /(?:^|\s)--effort[=\s]+(\S+)/), add: (e) => `--effort ${e}` }
+}
+const MODEL_FLAG: Record<string, string> = { codex: '-m' }
 // Insert args right after the agent's own word, so a wrapping `env … claude` keeps working.
 const addArgs = (c: string, agent: string, args: string) =>
   c.replace(new RegExp(`(^|\\s|/)(${agent})(?=\\s|$)`), `$1$2 ${args}`)
 
 export type Decision = { deny: string } | { command: string } | null
 
-/** null = leave the launch alone. */
-export function checkLaunch(agent: string, command: string): Decision {
-  if (agent === 'codex') {
-    const m = model(command)
-    const e = codexEffort(command)
-    if (m && m !== CODEX_MODEL) return { deny: `Codex model ${m} is off-policy; use ${CODEX_MODEL}.` }
-    if (e && !CODEX_EFFORTS.includes(e)) return { deny: `Codex effort ${e} is off-policy; use medium.` }
-    if (/service_tier\s*=\s*"?fast/.test(command.replace(/'/g, ''))) return { deny: 'Codex Fast service tier is off-policy.' }
-    const add = [m ? '' : `-m ${CODEX_MODEL}`, e ? '' : `-c model_reasoning_effort="medium"`].filter(Boolean).join(' ')
-    return add ? { command: addArgs(command, 'codex', add) } : null
+/** null = leave the launch alone. An agent with no role in roles.toml is left alone. */
+export function checkLaunch(agent: string, command: string, roles: Roles = loadRoles()): Decision {
+  const mine = Object.values(roles).filter((r) => r.agent === agent)
+  if (!mine.length) return null
+  const models = [...new Set(mine.map((r) => r.model))]
+  const m = model(command)
+  if (m && !models.includes(m)) return { deny: `${agent} model ${m} has no role in roles.toml; use ${models.join(' or ')}.` }
+  if (!m && models.length > 1) return { deny: `Name the ${agent} model: ${models.join(' or ')}.` }
+  if (agent === 'codex' && /service_tier\s*=\s*"?fast/.test(command.replace(/'/g, ''))) {
+    return { deny: 'Codex Fast service tier is off-policy.' }
   }
-  if (agent === 'claude') {
-    // Claude's own default effort is high; a launch without --effort burns quota. Explicit high stays allowed
-    // (CLAUDE.md permits it for hard design decisions).
-    return claudeEffort(command) ? null : { command: addArgs(command, 'claude', `--effort ${CLAUDE_EFFORT}`) }
+  const use = mine.filter((r) => r.model === (m ?? models[0]))
+  const add = m ? [] : [`${MODEL_FLAG[agent] ?? '--model'} ${models[0]}`]
+  const fx = EFFORT[agent]
+  if (fx) {
+    const e = fx.read(command)
+    const allowed = [...new Set(use.flatMap((r) => [r.effort, ...(r.efforts ?? [])]))]
+    if (e && !allowed.includes(e)) return { deny: `${agent} effort ${e} isn't allowed for ${m ?? models[0]}; use ${allowed.join(' or ')}.` }
+    if (!e) add.push(fx.add(use[0].effort))
   }
-  return null
+  return add.length ? { command: addArgs(command, agent, add.join(' ')) } : null
 }
 
 const CONTROLLER = /review-loop skill as the (?:review )?controller|you are the (?:review )?controller/i
 
-export function checkPrompt(agent: string | null, prompt: string): string | null {
-  return agent === 'codex' && CONTROLLER.test(prompt)
-    ? 'The review controller is an Opus worker (claude-opus-5-5, medium); Codex is only the reviewer it starts.'
+export function checkPrompt(agent: string | null, prompt: string, roles: Roles = loadRoles()): string | null {
+  const rc = roles.review_controller
+  return rc && agent && agent !== rc.agent && CONTROLLER.test(prompt)
+    ? `The review controller is ${rc.agent} (${rc.model}) in roles.toml; ${agent} is only the reviewer it starts.`
     : null
 }
 
