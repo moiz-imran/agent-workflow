@@ -510,6 +510,7 @@ def guide(ticket):
         {**notes.get(p, {"why": "Not in the guide."}), "path": p, "diff": files[p], "skim": p in skim} for p in paths]}
     blob = json.dumps(data).replace("</", "<\\/")
     (folder / "review.html").write_text(GUIDE_HTML.replace("__DATA__", blob))
+    tour = write_tour(cwd, ticket, data)
     pr = [f"## What changed\n\n{g['summary']}\n\n## Reading order\n"]
     pr += [f"{i}. `{f['path']}`: {f['why']}" for i, f in enumerate(g.get("order", []), 1)]
     if skim:
@@ -530,9 +531,34 @@ def guide(ticket):
               ("decisions.md", "review-guide.json", "review.html", "pr.md", "outcomes.csv"))]:
         if f.exists(): shutil.copy2(f, keep)
     if (RECEIPTS / tree).exists(): shutil.copy2(RECEIPTS / tree, keep / "receipt.json")
-    print(folder / "review.html", folder / "pr.md", keep, sep="\n")
-    if sys.platform == "darwin":
+    print(folder / "review.html", folder / "pr.md", keep, tour, sep="\n")
+    # In Orca the Diff Tour plugin opens the tour as a tab in this checkout; elsewhere the page opens in the browser.
+    if os.environ.get("ORCA_ENVIRONMENT") and shutil.which("orca"):
+        subprocess.run(["orca", "file", "open", str(tour)], cwd=cwd, check=False)
+    elif sys.platform == "darwin":
         subprocess.run(["open", str(folder / "review.html")], check=False)
+
+
+TOUR_DIR = Path(".orca") / "difftour"
+
+
+def write_tour(cwd, ticket, data):
+    """Write the guide for the Diff Tour plugin into the checkout, hidden from git.
+
+    Orca opens only files inside a worktree. The folder goes in .git/info/exclude, so `git add -A`
+    (and with it the receipt's tree hash) never sees it. The reviewer's comments survive a re-run;
+    the verdict does not, because it was for the old snapshot.
+    """
+    exclude = Path(cwd, git(cwd, "rev-parse", "--git-common-dir")) / "info" / "exclude"
+    lines = exclude.read_text().splitlines() if exclude.exists() else []
+    if f"{TOUR_DIR}/" not in lines:
+        exclude.parent.mkdir(parents=True, exist_ok=True)
+        exclude.write_text("".join(f"{x}\n" for x in [*lines, f"{TOUR_DIR}/"]))
+    path = Path(cwd) / TOUR_DIR / f"{ticket}.difftour.json"
+    old = json.loads(path.read_text()) if path.exists() else {}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({**data, "comments": old.get("comments", []), "verdict": None}, indent=2) + "\n")
+    return path
 
 
 GUIDE_HTML = r"""<!doctype html><html lang="en"><head><meta charset="utf-8">
@@ -700,7 +726,24 @@ def selftest():
     assert "last round" in ledger_problem("## Round 1: full\n## Round 2: delta abcdef123456\n", t)
     assert "snapshot" in ledger_problem("## Round 1: full\nsnapshot 000\n", t)
     polish_selftest()
+    tour_selftest()
     print("ok")
+
+
+def tour_selftest():
+    with tempfile.TemporaryDirectory() as d:
+        repo = Path(d) / "app"
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "base")
+        (repo / "a.py").write_text("x = 1\n")
+        before = working_tree(repo)
+        path = write_tour(repo, "T-1", {"summary": "s"})
+        assert working_tree(repo) == before  # the receipt's hash ignores the tour
+        path.write_text(json.dumps({"comments": [{"id": "c1", "text": "fix"}], "verdict": "ship"}))
+        write_tour(repo, "T-1", {"summary": "s2"})
+        got = json.loads(path.read_text())
+        assert got["summary"] == "s2" and got["comments"][0]["id"] == "c1" and got["verdict"] is None
+        assert (repo / ".git/info/exclude").read_text().count(".orca/difftour/") == 1
 
 
 def polish_selftest():

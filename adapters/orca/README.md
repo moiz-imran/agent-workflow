@@ -1,0 +1,63 @@
+# Orca adapters
+
+Three Orca plugins and the precheck script for the workflow's Orca automations.
+They show one way to adapt the workflow to an orchestrator app. [`docs/hosts.md`](../../docs/hosts.md) describes the Orca route itself.
+
+| Path | What it is |
+|---|---|
+| [`difftour/`](difftour/README.md) | A custom editor for the review guide that `review-gate.py guide` writes. It shows one stop per file, and saves line comments and a verdict back to the file. |
+| [`workflow-guard/`](workflow-guard/) | Hooks every agent launch. It refuses an off-policy Codex model, effort or Fast tier, adds a missing one, and refuses a Codex prompt that makes Codex the review controller. It logs agent status changes. |
+| [`ticket-board/`](ticket-board/) | A read-only panel. It shows each open ticket's phase, why it stopped, and its review rounds per repo, from `pipeline.py status`. |
+| [`due.py`](due.py) | Prechecks for the automations below. It exits 0 when there is work and 1 when there is none. |
+
+## Install a plugin
+
+Each plugin is a folder with an `orca-plugin.json`. From that folder:
+
+```sh
+orca plugin types .        # generates .orca/types, which stays out of git
+orca plugin test .         # runs the *.test.ts files
+orca plugin check .
+orca plugin install .
+```
+
+Orca asks you to approve the plugin's fingerprint on install.
+`orca plugin dev watch .` reloads a plugin while you edit it.
+
+## Paths the plugins assume
+
+The plugins expect this repo at `~/agent-workflow`.
+
+- Workflow Guard appends status changes to `~/agent-workflow/agent-status.ndjson`. Change `STATUS_LOG` in `src/worker.ts` to log elsewhere.
+- Workflow Guard holds the allowed Codex model and effort as constants at the top of `src/worker.ts`. Change them there when your policy changes.
+- Ticket Board runs `pipeline.py status`, `git`, `gh` and `orca`. It reads these environment variables, with the defaults shown:
+
+| Variable | Default |
+|---|---|
+| `TICKET_BOARD_PIPELINE` | `~/agent-workflow/bin/pipeline.py` |
+| `TICKET_BOARD_PYTHON` | `python3` |
+| `TICKET_BOARD_GIT` | `git` |
+| `TICKET_BOARD_GH` | `gh` |
+| `TICKET_BOARD_ORCA` | `orca` |
+| `TICKET_BOARD_PATH` | Homebrew, system and Orca app `bin` folders |
+
+Orca starts plugin workers with a short `PATH`. Set the variables in the environment Orca starts from when a tool lives somewhere else.
+
+## Automations
+
+Each automation runs `due.py` as its precheck, so the agent starts only when there is work.
+`due.py` keeps its last-run times in `~/agent-workflow/.state/`.
+Create each one with `orca automations create`, or in the Orca app.
+
+| Automation | Schedule | Precheck | What the agent does |
+|---|---|---|---|
+| Workflow digest | weekday mornings | `python3 -I ~/agent-workflow/adapters/orca/due.py digest` | Runs `outcomes.py stats` and reads `gate-overrides.log`. Reports new findings patterns and gate overrides. Then runs `due.py digest --mark`. |
+| PR bot comments | every hour in working hours | `python3 -I ~/agent-workflow/adapters/orca/due.py pr-comments` | Runs `due.py pr-comments --list`. Reads each new bot comment or review and says which ones need a change. Posts nothing. Then runs `due.py pr-comments --mark`. |
+| Human review rows | weekday evenings | `python3 -I ~/agent-workflow/adapters/orca/due.py human-rows` | Runs `due.py human-rows --list`. Adds one `human` row per event with `outcomes.py add`, as the playbook's human review step describes. |
+
+The human-rows check needs no `--mark`. The rows it adds close it.
+`due.py` maps short repo names to long ones through `REPO_ALIASES`. It is empty here. Add entries when `outcomes.csv` and GitHub name a repo differently.
+
+```sh
+python3 -I due.py test     # self-check
+```

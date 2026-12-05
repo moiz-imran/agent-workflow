@@ -1,0 +1,26 @@
+{
+  "manifestVersion": 2,
+  "id": "difftour",
+  "name": "Diff Tour",
+  "version": "0.1.0",
+  "description": "Opens a ticket's reviewer guide (.difftour.json) as a tour: overview, one stop per file in reading order, line comments and a verdict saved back to the file.",
+  "engines": {
+    "orca": ">=1.4.248"
+  },
+  "execution": "sandboxed-ui",
+  "pluginApi": 1,
+  "contributes": {
+    "customEditors": [
+      {
+        "id": "difftour",
+        "title": "Diff Tour",
+        "extensions": [
+          ".difftour.json"
+        ],
+        "entry": "editor/main.ts",
+        "priority": "default",
+        "frame": "isolated"
+      }
+    ]
+  }
+}

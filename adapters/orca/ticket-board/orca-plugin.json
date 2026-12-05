@@ -1,0 +1,23 @@
+{
+  "manifestVersion": 2,
+  "id": "ticket-board",
+  "name": "Ticket Board",
+  "version": "0.1.0",
+  "description": "Read-only view of the ticket pipeline: each open ticket's phase, why it stopped, and its review rounds per repo, from pipeline.py status.",
+  "engines": { "orca": ">=1.4.248" },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "capabilities": [],
+  "contributes": {
+    "panels": [
+      { "id": "board", "title": "Ticket Board", "icon": "flag", "entry": "src/panel.tsx", "ui": "components" }
+    ],
+    "commands": [
+      { "id": "toggle-sidebar", "title": "Ticket Board: Show or hide the right sidebar", "action": "sidebar.right.toggle" }
+    ],
+    "statusBarItems": [
+      { "id": "stopped", "text": "Tickets", "icon": "flag", "tooltip": "Ticket Board", "command": "toggle-sidebar" }
+    ]
+  }
+}
