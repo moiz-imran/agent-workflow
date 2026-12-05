@@ -98,7 +98,7 @@ LOCATED = re.compile(r"^(\S+\.pyi?):\d+:(?:\d+:)? (?:(error|note): )?(.*)$")  # 
 TSC = re.compile(r"^(\S+\.[cm]?[jt]sx?)\(\d+,\d+\): error (TS\d+: .*)$")
 ESLINT_FILE = re.compile(r"^(\S+\.[cm]?[jt]sx?|\S+\.(?:vue|svelte|json))$")  # eslint's default format: a file line,
 ESLINT_ROW = re.compile(r"^\d+:\d+\s+error\s+(.*?)(?:\s{2,}(\S+))?$")       # then indented "12:5  error  msg  rule" rows
-VITEST = re.compile(r"^FAIL\s+(\S+\.[cm]?[jt]sx?)(?: > (.*))?$")
+VITEST = re.compile(r"^FAIL\s+(?:\|[^|\s]+\|\s+)?(\S+\.[cm]?[jt]sx?)(?: > (.*))?$")  # vitest projects prefix "|node| "
 
 
 def signatures(output):
@@ -173,6 +173,8 @@ def run_checks(cmds, cwd, python, logdir, label, tests=(), changed=()):
             argv += list(tests) if part == "{tests}" else list(changed) if part == "{changed}" else [part.format(python=python)]
         p = subprocess.run(argv, cwd=cwd, capture_output=True, text=True)
         text = (p.stdout + p.stderr).replace(f"{Path(cwd).resolve()}/", "").replace(f"{cwd}/", "")  # head and base paths compare
+        if python and Path(python).parent.parent.name == ".venv":  # base runs in a temp export with the head's venv
+            text = text.replace(f"{Path(python).absolute().parents[2]}/", "")  # absolute, not resolve: venv python is a symlink
         log = logdir / f"{label}-{name}.log"
         log.write_text(text)
         out[name] = {"rc": p.returncode, "summary": summary(text), "sigs": sorted(signatures(text)) if p.returncode else [],
