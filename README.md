@@ -2,7 +2,7 @@
 
 How I run ticket work across Claude and Codex: an orchestrator that decides, Claude builders that write the code, fresh Codex reviewers that check it, and scripts that refuse to let anything move on until the evidence is there. I use it on real client tickets.
 
-[![The workflow: orchestrator, investigator, builder, review round, your read and gates](stack/stack.gif)](https://moiz-imran.github.io/agent-workflow/stack/)
+[![The workflow: orchestrator, investigator, builder, review round, self review and gates](stack/stack.gif)](https://moiz-imran.github.io/agent-workflow/stack/)
 
 It isn't a framework. It's a playbook, a few skills, standards files, templates and some standard-library Python scripts wired in as hooks.
 
