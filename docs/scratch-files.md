@@ -10,11 +10,14 @@ Each ticket gets one folder outside every repo: `/tmp/<ticket>/`. Every agent on
 | `checks/<repo>-result.json` | `checks.py` | The checks receipt: the tree it ran on, pass or fail, NEW vs BASELINE failures. `round.py save` and `ticket.py ready` refuse without a passing one for the current tree. | — |
 | `<repo>-baseline.diff` | `round.py save` | `git diff --binary <base> -- .`, saved before each review round. | — |
 | `<repo>-round-<n>.diff` | `round.py save` / builder | The repair since the last reviewed snapshot: all a delta review reads besides the findings and the callers it touches. | — |
+| `<repo>-integrity.md` | `round.py save` | Leads for the reviewer when the baseline diff adds test skips or lint and type suppressions, removes tests or changes check config. Not findings. | — |
+| `briefs/` | `pipeline.py next` | The brief for each phase it starts, for example `review-<repo>-r3.md`. Add ticket-specific context below its header. | — |
 | `<repo>-review-ledger.md` | Review controller | One section per round: snapshot, scope, coverage, findings `F1`, `F2`… with outcomes, repairs and the checks receipt. | [review-ledger.md](../templates/review-ledger.md) |
 | `outcomes.csv` | Review controller, then orchestrator | One row per round, no header, written with `outcomes.py add`. The orchestrator adds a `human` row after PR review. | below |
 | `real-run.md` | Builder | The one real run before the final review (dev deploy, job run or smoke call): link and result. | — |
 | `review-guide.json` | Review controller | Reading order, decisions per file, checks and pushback for the self-review page. | [review-guide.json](../templates/review-guide.json) |
 | `review.html`, `pr.md` | `review-gate.py guide` | The self-review page and a PR description draft. | — |
+| `<checkout>/.orca/difftour/<ticket>.difftour.json` | `review-gate.py guide` | The same guide with every file's diff, for the Diff Tour plugin. Your line comments and verdict are saved back into it. It lives in the checkout, and git ignores it. | — |
 
 ## Decisions keep their history
 
@@ -30,10 +33,10 @@ Everyone works from the current answer, and anyone can see how it got there. Bri
 ## outcomes.csv
 
 ```
-date,ticket,repo,round,snapshot,blocking,should_fix,accepted,rejected,repair_regressions,status,human_changes_requested,human_bugs_found
+date,ticket,repo,round,snapshot,blocking,should_fix,accepted,rejected,repair_regressions,status,human_changes_requested,human_bugs_found,pr_lines,workflow
 ```
 
-`status` is one of `CLEAN`, `FINDINGS`, `NEEDS_OPUS`, `DELTA_PASS` or `INCOMPLETE`; `outcomes.py add` rejects anything else. Internal rounds leave the last two columns empty. After the PR's human review, the orchestrator appends a row with `round` set to `human`, `status` set to `APPROVED`, `CHANGES_REQUESTED` or `NO_REVIEW`, and those two filled in. When the same kind of human comment appears twice, that's a rule missing from your standards. `outcomes.py stats --since <date>` summarises rounds, findings and human results across tickets.
+`status` is one of `CLEAN`, `FINDINGS`, `NEEDS_OPUS`, `DELTA_PASS` or `INCOMPLETE`; `outcomes.py add` rejects anything else. `outcomes.py add` fills in `workflow`, a hash of the playbook, tools, standards, client rubrics and review skills, so you can compare results before and after a workflow change. Internal rounds leave the three human columns empty. After the PR's human review, the orchestrator appends a row with `round` set to `human`, `status` set to `APPROVED`, `CHANGES_REQUESTED` or `NO_REVIEW`, and those three filled in. `pr_lines` is the PR's added plus deleted lines. `usage.py --ticket <ticket> --save` then records the ticket's token use in `usage.csv`. When the same kind of human comment appears twice, that's a rule missing from your standards. `outcomes.py stats --since <date>` summarises rounds, findings and human results across tickets.
 
 ## Keeping evidence
 
