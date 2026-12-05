@@ -6,7 +6,8 @@
 
 save:   records the working-copy tree (tracked + untracked, real index untouched)
         in /tmp/T/<repo>-round-N.tree, the origin URL in /tmp/T/<repo>.origin, writes /tmp/T/<repo>-baseline.diff
-        (base commit -> tree) and, when an earlier round exists,
+        (base commit -> tree), /tmp/T/<repo>-integrity.md when that diff adds test skips or
+        lint/type suppressions, removes tests or changes check config, and, when an earlier round exists,
         /tmp/T/<repo>-round-N.diff (previous round's tree -> tree).
         The base is --base, else the one saved earlier in /tmp/T/<repo>-base.sha,
         else merge-base origin/main HEAD.
@@ -46,6 +47,51 @@ def working_tree(cwd):
             git(cwd, "read-tree", "HEAD", env=env)
         git(cwd, "add", "-A", env=env)
         return git(cwd, "write-tree", env=env).strip()
+
+
+# Integrity observations: changes that can make checks pass without the code being right.
+# They are leads for the reviewer, never findings by themselves (a skip or suppression may be justified).
+ADDED_MARKERS = re.compile(
+    r"@pytest\.mark\.(skip|skipif|xfail)\b|\bpytest\.(skip|xfail)\(|@unittest\.(skip|expectedFailure)"
+    r"|#\s*noqa\b|#\s*type:\s*ignore|#\s*pyright:\s*ignore|#\s*pylint:\s*disable|#\s*ruff:\s*noqa|pragma:\s*no\s*cover"
+    r"|\b(it|test|describe)\.(skip|only|todo)\b|\b(xit|xtest|xdescribe|fit|fdescribe)\("
+    r"|eslint-disable|@ts-(ignore|expect-error|nocheck)|(istanbul|c8|v8)\s+ignore")
+REMOVED_TEST = re.compile(r"^\s*(async\s+)?def\s+test_\w+|^\s*(it|test)\s*\(")
+TEST_PATH = re.compile(r"(^|/)(tests?/|test_[^/]*\.py$|[^/]*_test\.py$|[^/]*\.(test|spec)\.[cm]?[jt]sx?$)")
+CHECK_CONFIG = re.compile(r"(^|/)(pyproject\.toml|setup\.cfg|mypy\.ini|ruff\.toml|\.ruff\.toml|pytest\.ini|tox\.ini"
+                          r"|conftest\.py|\.coveragerc|\.eslintrc[^/]*|eslint\.config\.[^/]+|tsconfig[^/]*\.json"
+                          r"|(vitest|jest|vite)\.config\.[^/]+|package\.json)$")
+
+
+def integrity(diff):
+    """Observation lines for a unified diff (base -> tree). ponytail: regex over diff lines, not a parser;
+    a marker inside a string also matches, which the reviewer can dismiss."""
+    out, path, old, new, seen = [], None, 0, 0, set()
+    for line in diff.splitlines():
+        if line.startswith("diff --git "):
+            path = line.rsplit(" b/", 1)[-1]
+            continue
+        if line.startswith("deleted file mode") and path and TEST_PATH.search(path):
+            out.append(f"- `{path}`: test file deleted")
+        if line.startswith(("--- ", "+++ ")) and path:
+            if CHECK_CONFIG.search(path) and path not in seen:
+                seen.add(path)
+                out.append(f"- `{path}`: check or test configuration changed")
+            continue
+        if m := re.match(r"@@ -(\d+)(?:,\d+)? \+(\d+)", line):
+            old, new = int(m[1]), int(m[2])
+            continue
+        if line.startswith("+"):
+            if m := ADDED_MARKERS.search(line):
+                out.append(f"- `{path}:{new}`: added `{m[0]}`")
+            new += 1
+        elif line.startswith("-"):
+            if path and TEST_PATH.search(path) and REMOVED_TEST.search(line[1:]):
+                out.append(f"- `{path}:{old}` (base): removed `{line[1:].strip()[:80]}`")
+            old += 1
+        elif line.startswith(" "):
+            old, new = old + 1, new + 1
+    return out
 
 
 def repo_name(cwd):
@@ -105,9 +151,18 @@ def main():
     base_file.write_text(base + "\n")
     tree_file.write_text(f"{tree} base={base}\n")
     (folder / f"{name}.origin").write_text(git(repo, "remote", "get-url", "origin"))  # archive files the ticket by client
-    (folder / f"{name}-baseline.diff").write_text(git(repo, "diff", "--binary", base, tree))
+    baseline = git(repo, "diff", "--binary", base, tree)
+    (folder / f"{name}-baseline.diff").write_text(baseline)
     print(f"{name} round {a.round}: tree {tree}, base {base}")
     print(f"  baseline: {git(repo, 'diff', '--shortstat', base, tree).strip() or 'no changes'}")
+    notes, note_file = integrity(baseline), folder / f"{name}-integrity.md"
+    if notes:
+        note_file.write_text(f"# Integrity observations: {name} round {a.round} (base {base[:12]})\n\n"
+                             "Leads for the reviewer, not findings. Judge each against the ticket.\n\n"
+                             + "\n".join(notes) + "\n")
+        print(f"  integrity: {len(notes)} observation(s) -> {note_file.name}")
+    else:
+        note_file.unlink(missing_ok=True)
     if earlier:
         prev_round, prev = earlier[-1]
         prev_tree = prev.read_text().split()[0]

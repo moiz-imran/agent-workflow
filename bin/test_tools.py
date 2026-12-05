@@ -4,6 +4,7 @@ Run: python3 -I ~/agent-workflow/bin/test_tools.py
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -137,7 +138,7 @@ def main():
     assert out.returncode and "other code" in out.stderr, out.stderr  # receipt predates removing conftest.py
     checks()
     tool("round.py", "save", "--ticket", TICKET, "--round", "1", "--base", base, cwd=repo)
-    (repo / "extra.py").write_text("X = 1\n")  # untracked file counts
+    (repo / "extra.py").write_text("X = 1  # noqa: F401\n")  # untracked file counts
     checks()
     assert tool("round.py", "save", "--ticket", TICKET, "--round", "2", cwd=repo, ok=False).returncode  # round 1 unlogged
     tool("outcomes.py", "add", "--ticket", TICKET, "--round", "1", "--status", "FINDINGS", cwd=repo)
@@ -146,16 +147,50 @@ def main():
     diff2 = Path(f"/tmp/{TICKET}/demo-repo-round-2.diff").read_text()
     assert "extra.py" in diff2 and "match.py" not in diff2, diff2
     assert "match.py" in Path(f"/tmp/{TICKET}/demo-repo-baseline.diff").read_text()
+    notes = Path(f"/tmp/{TICKET}/demo-repo-integrity.md").read_text()
+    assert "`extra.py:1`: added `# noqa`" in notes, notes
+
+    # round.integrity: added skips/suppressions with new-side lines, removed tests with base lines, deleted test files.
+    sys.path.insert(0, str(BIN))
+    from round import integrity
+    diff = ("diff --git a/tests/test_x.py b/tests/test_x.py\n--- a/tests/test_x.py\n+++ b/tests/test_x.py\n"
+            "@@ -3,3 +3,3 @@\n ctx\n-def test_old():\n+@pytest.mark.skip(reason='later')\n x = 1  # fine\n"
+            "diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1,2 @@\n a\n+// @ts-ignore\n"
+            "diff --git a/src/b.py b/src/b.py\n--- a/src/b.py\n+++ b/src/b.py\n@@ -9 +9 @@\n-def test_not_a_test(): pass\n+y = 2\n"
+            "diff --git a/web/c.spec.ts b/web/c.spec.ts\ndeleted file mode 100644\n--- a/web/c.spec.ts\n+++ /dev/null\n")
+    got = integrity(diff)
+    assert got == ["- `tests/test_x.py:4` (base): removed `def test_old():`",
+                   "- `tests/test_x.py:4`: added `@pytest.mark.skip`",
+                   "- `src/a.ts:2`: added `@ts-ignore`",
+                   "- `web/c.spec.ts`: test file deleted"], got
     assert tool("round.py", "verify", "--ticket", TICKET, "--round", "2", cwd=repo).returncode == 0
     (repo / "extra.py").write_text("X = 2\n")
     assert tool("round.py", "verify", "--ticket", TICKET, "--round", "2", cwd=repo, ok=False).returncode == 1
 
-    # outcomes.py: rejects a legacy label, appends a valid row with the repo name.
-    assert tool("outcomes.py", "add", "--ticket", TICKET, "--round", "1", "--status", "NOT_CLEAN", cwd=repo, ok=False).returncode
-    tool("outcomes.py", "add", "--ticket", TICKET, "--round", "1", "--status", "FINDINGS", "--blocking", "2", cwd=repo)
+    # outcomes.py: rejects a legacy label and a round number already logged, appends a valid row with the repo name.
+    assert tool("outcomes.py", "add", "--ticket", TICKET, "--round", "2", "--status", "NOT_CLEAN", cwd=repo, ok=False).returncode
+    dup = tool("outcomes.py", "add", "--ticket", TICKET, "--round", "1", "--status", "CLEAN", cwd=repo, ok=False)
+    assert dup.returncode and "is round 2" in dup.stderr, dup.stderr
+    tool("outcomes.py", "add", "--ticket", TICKET, "--round", "2", "--status", "FINDINGS", "--blocking", "2", cwd=repo)
     row = Path(f"/tmp/{TICKET}/outcomes.csv").read_text().strip().splitlines()[-1].split(",")
-    assert row[1:4] == [TICKET, "demo-repo", "1"] and row[5] == "2" and row[10] == "FINDINGS", row
+    assert row[1:4] == [TICKET, "demo-repo", "2"] and row[5] == "2" and row[10] == "FINDINGS", row
+    assert re.fullmatch(r"[0-9a-f]{8}", row[14]), row  # workflow version
     assert tool("outcomes.py", "add", "--ticket", TICKET, "--round", "human", "--status", "APPROVED", cwd=repo, ok=False).returncode
+    human = ("outcomes.py", "add", "--ticket", TICKET, "--round", "human", "--status", "APPROVED",
+             "--human-changes", "1", "--human-bugs", "0")
+    assert tool(*human, cwd=repo, ok=False).returncode  # --pr-lines is required on a human row
+    tool(*human, "--pr-lines", "240", cwd=repo)
+    row = Path(f"/tmp/{TICKET}/outcomes.csv").read_text().strip().splitlines()[-1].split(",")
+    assert len(row) == 15 and row[11:14] == ["1", "0", "240"], row
+    # A human row for an archived ticket whose /tmp folder is gone keeps the archived round rows.
+    gone, home = f"{TICKET}-gone", d / "home"
+    shutil.rmtree(f"/tmp/{gone}", ignore_errors=True)
+    (home / "agent-workflow" / "clients" / "c" / "tickets" / gone).mkdir(parents=True)
+    (home / "agent-workflow" / "clients" / "c" / "tickets" / gone / "outcomes.csv").write_text(f"2026-11-01,{gone},demo-repo,1,,,,,,,CLEAN,,,,\n")
+    add = [sys.executable, "-I", str(BIN / "outcomes.py"), "add", "--ticket", gone, *human[4:], "--pr-lines", "9"]
+    assert subprocess.run(add, cwd=repo, capture_output=True, env={**os.environ, "HOME": str(home)}).returncode == 0
+    assert [r.split(",")[3] for r in Path(f"/tmp/{gone}/outcomes.csv").read_text().splitlines()] == ["1", "human"]
+    shutil.rmtree(f"/tmp/{gone}")
 
     # corpus-diff.py: only " 7" changes between base and the working copy.
     corpus = d / "corpus.json"
@@ -175,10 +210,35 @@ def main():
     out = tool("ticket.py", "ready", "--ticket", TICKET, "--repo", str(repo), cwd=repo, ok=False)
     assert out.returncode == 1 and "older code" in out.stdout and "F7 (rounds 1, 2, 3)" in out.stdout, out.stdout
     tool("checks.py", "run", "--ticket", TICKET, "--base", base, "--config", str(scfg), cwd=repo)
-    tool("outcomes.py", "add", "--ticket", TICKET, "--round", "2", "--status", "FINDINGS", cwd=repo)
     tool("round.py", "save", "--ticket", TICKET, "--round", "3", cwd=repo)
     out = tool("ticket.py", "ready", "--ticket", TICKET, "--repo", str(repo), cwd=repo)
     assert "READY" in out.stdout, out.stdout
+    # ready: a round past the cap blocks until decisions.md raises the cap with the user's approval.
+    scratch = Path(f"/tmp/{TICKET}")
+    past = scratch / "demo-repo-round-11.tree"
+    past.write_text((scratch / "demo-repo-round-3.tree").read_text())
+    out = tool("ticket.py", "ready", "--ticket", TICKET, "--repo", str(repo), cwd=repo, ok=False)
+    assert out.returncode == 1 and "past the round cap of 10" in out.stdout, out.stdout
+    (scratch / "decisions.md").write_text("D1 x\nRound cap 12: Approved by user 2026-12-02\n")
+    assert "READY" in tool("ticket.py", "ready", "--ticket", TICKET, "--repo", str(repo), cwd=repo).stdout
+    past.unlink()
+    # ready: a human CHANGES_REQUESTED review on the PR needs its outcomes row (bot reviews don't count).
+    fake = d / "fakebin"
+    fake.mkdir()
+    (fake / "gh").write_text("#!/bin/sh\necho '" + json.dumps({"number": 7, "reviews": [
+        {"state": "CHANGES_REQUESTED", "author": {"login": "alice"}},
+        {"state": "CHANGES_REQUESTED", "author": {"login": "lint[bot]"}}, {"state": "APPROVED"}]}) + "'\n")
+    (fake / "gh").chmod(0o755)
+    path = os.environ["PATH"]
+    os.environ["PATH"] = f"{fake}:{path}"
+    try:
+        out = tool("ticket.py", "ready", "--ticket", TICKET, "--repo", str(repo), cwd=repo, ok=False)
+        assert out.returncode == 1 and "PR #7 has 1 human CHANGES_REQUESTED" in out.stdout, out.stdout
+        tool("outcomes.py", "add", "--ticket", TICKET, "--round", "human", "--status", "CHANGES_REQUESTED",
+             "--human-changes", "3", "--human-bugs", "1", "--pr-lines", "90", cwd=repo)
+        assert "READY" in tool("ticket.py", "ready", "--ticket", TICKET, "--repo", str(repo), cwd=repo).stdout
+    finally:
+        os.environ["PATH"] = path
     assert tool("ticket.py", "ready", "--ticket", TICKET, "--repo", str(repo), "--final", cwd=repo, ok=False).returncode
     out = tool("ticket.py", "status", "--ticket", TICKET, "--repo", str(repo), cwd=repo).stdout
     assert "open findings: F7 (Blocking)" in out and "rounds with no outcomes row: 3" in out, out
@@ -203,6 +263,42 @@ def main():
     assert "Test gate" in hook("Bash", {"command": "cd tests && .venv/bin/python -m pytest -q -n 4 ."})
     assert "Test gate" in hook("exec_command", {"cmd": ["bash", "-lc", f"pytest {repo}/tests"]})  # Codex shape
     assert hook("Bash", {"command": "pytest tests/test_a.py"}) is None
+
+    # usage.py: Codex keeps its last total (fresh = input - cached); Claude counts each response once.
+    home = d / "home"
+    cx = home / ".codex" / "sessions" / "2026" / "12" / "01"
+    cl = home / ".claude" / "projects" / "-w-abc-12"
+    cx.mkdir(parents=True)
+    cl.mkdir(parents=True)
+    tc = lambda i, c, o: json.dumps({"type": "event_msg", "payload": {"type": "token_count", "info": {"total_token_usage": {
+        "input_tokens": i, "cached_input_tokens": c, "output_tokens": o, "reasoning_output_tokens": 5}}}})
+    (cx / "rollout-x.jsonl").write_text("\n".join([
+        json.dumps({"type": "session_meta", "timestamp": "2026-12-01T00:00:00Z", "payload": {"cwd": "/w/abc-12-fix"}}),
+        tc(100, 60, 10), tc(400, 300, 30)]) + "\n")
+    msg = lambda mid, rid: json.dumps({"type": "assistant", "cwd": "/w/abc-12-fix", "timestamp": "2026-12-01T01:00:00Z",
+                                       "requestId": rid, "message": {"id": mid, "usage": {
+                                           "input_tokens": 2, "cache_creation_input_tokens": 50,
+                                           "cache_read_input_tokens": 1000, "output_tokens": 7}}})
+    (cl / "s.jsonl").write_text("\n".join([msg("m1", "r1"), msg("m1", "r1"), msg("m2", "r2")]) + "\n")
+    p = subprocess.run([sys.executable, "-I", str(BIN / "usage.py"), "--ticket", "ABC-12", "--csv"],
+                       capture_output=True, text=True, env={**os.environ, "HOME": str(home)})
+    assert p.returncode == 0, p.stderr
+    assert "/w/abc-12-fix,claude,2026-12-01,1,4,100,2000,14,0" in p.stdout, p.stdout
+    assert "/w/abc-12-fix,codex,2026-12-01,1,100,0,300,30,5" in p.stdout, p.stdout
+    # --save keeps the larger row: a rerun after the Claude transcript is deleted loses nothing.
+    out = d / "usage.csv"
+    save = lambda: subprocess.run([sys.executable, "-I", str(BIN / "usage.py"), "--ticket", "abc-12", "--save", "--out", str(out)],
+                                  capture_output=True, text=True, env={**os.environ, "HOME": str(home)})
+    assert save().returncode == 0
+    (cl / "s.jsonl").write_text(msg("m1", "r1") + "\n")
+    (cl / "t.jsonl").write_text(msg("m3", "r3") + "\n")  # now 2 sessions with less use: replaces the row
+    save()
+    rows = out.read_text().splitlines()
+    assert rows[0] == "ticket,checkout,provider,first_day,sessions,fresh,cache_write,cache_read,output,reasoning", rows
+    assert "ABC-12,/w/abc-12-fix,claude,2026-12-01,2,4,100,2000,14,0" in rows and len(rows) == 3, rows
+    (cl / "t.jsonl").unlink()
+    save()
+    assert "ABC-12,/w/abc-12-fix,claude,2026-12-01,2,4,100,2000,14,0" in out.read_text().splitlines()  # fewer sessions: kept
 
     shutil.rmtree(d)
     shutil.rmtree(f"/tmp/{TICKET}", ignore_errors=True)

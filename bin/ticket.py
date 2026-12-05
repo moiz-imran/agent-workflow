@@ -10,8 +10,11 @@ status:   rounds, last status, open findings, missing outcomes rows, and whether
 ready:    the gate before a review is sent. Exit 1, listing each problem, unless:
           the checks receipt is for the current code and passed; the current code is
           saved as a round; every fieldrefs row in map.md is marked; plan-review.md
-          exists when map.md does. --final also needs real-run.md, or a decisions.md
-          line starting "No real run:".
+          exists when map.md does; every CHANGES_REQUESTED human review on the branch's
+          PR has a `--round human --status CHANGES_REQUESTED` outcomes row (skipped when
+          gh can't answer); the round is not past ROUND_CAP for this repo, unless
+          decisions.md has "Round cap <n>: Approved by user <date>" raising it to <n>.
+          --final also needs real-run.md, or a decisions.md line starting "No real run:".
 recurring: findings raised in 3 or more rounds. A finding that survives two repairs
           usually means a missing decision, not missing code. status and ready
           warn about these since the last CLEAN round.
@@ -36,6 +39,8 @@ CLOSED = re.compile(r"\b(F[\w-]*\d[\w-]*(?:\s*[/,]\s*F[\w-]*\d[\w-]*)*)\b[^.\n]{
                     r"\b(closed|resolved|fixed|withdrawn|superseded|verified)\b", re.I)
 CLEAN = re.compile(r"^(?:- )?(?:\*\*)?CLEAN\b", re.M)
 ROUND = re.compile(r"^## Round (\d+)", re.M)
+# ponytail: one cap for every repo; median ticket needs 2-8 rounds, the 38-50 round outliers burned ~36% of Codex tokens.
+ROUND_CAP = 10
 
 
 def git(cwd, *a, env=None):
@@ -121,6 +126,29 @@ def code_state(folder, repo):
     return name, tree, saved, problems
 
 
+def unrecorded_reviews(folder, repo):
+    """The branch PR's human CHANGES_REQUESTED reviews that have no outcomes row, as a problem, or None.
+
+    ponytail: compares counts, not review ids; a row logged for the wrong review still counts."""
+    try:
+        p = subprocess.run(["gh", "pr", "view", "--json", "number,reviews"], cwd=repo, capture_output=True,
+                           text=True, timeout=20)
+        pr = json.loads(p.stdout) if p.returncode == 0 else None
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        pr = None
+    if not pr:
+        return None
+    asked = sum(1 for r in pr.get("reviews", []) if r.get("state") == "CHANGES_REQUESTED"
+                and not (r.get("author") or {}).get("login", "").endswith("[bot]"))
+    name = repo_name(repo)
+    logged = sum(1 for r in outcome_rows(folder) if r[2] == name and r[3] == "human" and r[10] == "CHANGES_REQUESTED")
+    if asked <= logged:
+        return None
+    return (f"PR #{pr['number']} has {asked} human CHANGES_REQUESTED review(s) and outcomes.csv has {logged}; add each "
+            f"with outcomes.py add --ticket {folder.name} --repo {repo} --round human --status CHANGES_REQUESTED "
+            "--human-changes <n> --human-bugs <n> --pr-lines <n>")
+
+
 def status(a, folder):
     rows = outcome_rows(folder)
     print(f"# {a.ticket}")
@@ -148,7 +176,7 @@ def status(a, folder):
 
 
 def ready(a, folder):
-    _, tree, _, problems = code_state(folder, a.repo)
+    _, tree, saved, problems = code_state(folder, a.repo)
     m = folder / "map.md"
     if m.exists():
         unmarked = sum(1 for line in m.read_text().splitlines() if re.match(r"\s*- \[ \]", line))
@@ -156,9 +184,18 @@ def ready(a, folder):
             problems.append(f"{unmarked} fieldrefs rows in map.md are not marked")
         if not (folder / "plan-review.md").exists():
             problems.append("no plan-review.md (playbook: Before coding)")
+    if gap := unrecorded_reviews(folder, a.repo):
+        problems.append(gap)
+    d = folder / "decisions.md"
+    dtext = d.read_text() if d.exists() else ""
+    raised = [int(n) for n in re.findall(r"^\s*Round cap (\d+):.*Approved by user", dtext, re.M | re.I)]
+    cap = max([ROUND_CAP, *raised])
+    if saved and max(saved) > cap:
+        problems.append(f"round {max(saved)} is past the round cap of {cap}. Stop repairing and ask the user whether a "
+                        "requirement, decision or the scope is wrong; to continue anyway, record "
+                        "'Round cap <n>: Approved by user <date>' in decisions.md")
     if a.final:
-        d = folder / "decisions.md"
-        waived = d.exists() and re.search(r"^\s*No real run:", d.read_text(), re.M)
+        waived = re.search(r"^\s*No real run:", dtext, re.M)
         if not (folder / "real-run.md").exists() and not waived:
             problems.append("no real-run.md and no 'No real run:' line in decisions.md")
     again = recurring(folder)
