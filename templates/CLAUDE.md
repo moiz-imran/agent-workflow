@@ -15,6 +15,17 @@ Claude (Opus) is the main agent and writes the substantive code. Codex investiga
 - A decision that drops, defers or narrows a ticket requirement, or ships a known kind of bug for a follow-up, is the user's call: ask first and record `Approved by user <date>`.
 - Protect existing work: give every brief the dirty-tree baseline and an explicit scope. Concurrent writers need disjoint files. Never edit during a review.
 
+## Writing
+
+Write all prose in plain technical English: replies, briefs, `decisions.md` entries, review findings, status reports, commit messages and PR text. The user and other agents both read it, and an agent cannot ask what you meant.
+
+- Use common words. Explain a term the first time you use it if a reader outside the task can misread it.
+- One instruction per sentence. Instructions stay under 20 words, descriptions under 25. Put a condition before its instruction. Use a list for three or more steps or conditions.
+- Active voice, so the reader knows who acts. No semicolons, no phrasal verbs ("set up", "spin up") and no noun forms of actions ("perform a check of").
+- One name for one thing. When a brief calls it "the importer", every later line does too.
+- Keep the strength of every claim. "May have failed" never becomes "failed", and a rewrite adds no cause or fact the source did not state.
+- Code, commands, paths, identifiers and quoted text stay exactly as written.
+
 ## Delegating
 
 The workflow needs only three things from your host: start a child agent on a named provider, model and effort with a self-contained brief; send it follow-ups; and tell you when it finishes. `docs/hosts.md` in the agent-workflow repo shows the plain Claude Code route and two orchestrator apps as examples.
