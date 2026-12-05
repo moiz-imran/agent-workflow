@@ -76,12 +76,30 @@ const deck = [
     ]
   },
   {
-    "name": "Reader",
+    "name": "The orchestrator",
+    "minutes": "1 min",
+    "states": [
+      {
+        "title": "One thread runs the ticket",
+        "caption": "It plans, briefs and accepts. It never edits the code.",
+        "task": 230,
+        "label": "Task",
+        "visual": "flow",
+        "ownerIntro": true,
+        "payload": [
+          "Orchestrator · Opus",
+          "Plans · Briefs · Accepts · Never edits code"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "Investigator",
     "minutes": "1½ min",
     "states": [
       {
         "title": "Give investigation its own context",
-        "caption": "In my setup, Sol reads and reviews. Opus builds.",
+        "caption": "Sol maps the code, read-only. Opus decides and builds.",
         "task": 230,
         "label": "Investigating",
         "visual": "flow",
@@ -92,19 +110,19 @@ const deck = [
     ]
   },
   {
-    "name": "Inside the Reader",
-    "minutes": "1 min",
+    "name": "Inside the Investigator",
+    "minutes": "½ min",
     "states": [
       {
         "title": "The exploration stays here",
-        "caption": "The Reader keeps the exploration; the Builder gets the relevant findings.",
+        "caption": "The Investigator keeps the exploration. The Builder gets the relevant findings.",
         "task": 230,
         "label": "Investigating",
         "visual": "evidence"
       },
       {
         "title": "The useful evidence comes back",
-        "caption": "The Reader sends a map the Builder can follow.",
+        "caption": "The Investigator sends back a map the Builder can follow.",
         "task": 230,
         "label": "Handoff ready",
         "visual": "flow",
@@ -112,7 +130,7 @@ const deck = [
         "back": true,
         "station": "Handoff delivered",
         "payload": [
-          "Reader handoff",
+          "map.md",
           "Behavior · Code links · Open questions"
         ]
       }
@@ -120,7 +138,7 @@ const deck = [
   },
   {
     "name": "The handoff",
-    "minutes": "2 min",
+    "minutes": "1½ min",
     "states": [
       {
         "title": "A map the Builder can work from",
@@ -153,13 +171,16 @@ const deck = [
     "minutes": "1½ min",
     "states": [
       {
-        "title": "Build from the handoff",
-        "caption": "The Builder works from the reviewed spec, the map, and current decisions.",
-        "task": 480,
+        "title": "A fresh builder for each phase",
+        "caption": "A fresh Opus builder per phase writes the code.",
+        "task": 380,
         "label": "Building",
         "visual": "flow",
-        "process": "handoff",
-        "dwell": 7000
+        "trip": "builder",
+        "back": true,
+        "roundTrip": "Brief · phase 1",
+        "packetLabel": "v1",
+        "station": "Built v1"
       }
     ]
   },
@@ -168,10 +189,10 @@ const deck = [
     "minutes": "2½ min",
     "states": [
       {
-        "title": "Opus resolves most decisions from the spec",
+        "title": "The builder resolves most decisions from the spec",
         "caption": "Moved, but nothing changed. Notify followers?",
         "task": 480,
-        "label": "Opus · Needs input",
+        "label": "Builder · Needs input",
         "visual": "flow",
         "reveal": 2,
         "pause": true,
@@ -180,7 +201,7 @@ const deck = [
       },
       {
         "title": "New business logic needs a decision",
-        "caption": "Moved, but nothing changed. Notify followers?",
+        "caption": "The builder returns the question. The orchestrator asks me.",
         "task": 480,
         "label": "Needs a decision",
         "visual": "flow",
@@ -222,7 +243,7 @@ const deck = [
     "states": [
       {
         "title": "Every decision, with its history",
-        "caption": "The Builder and Reviewer work from the same decisions.",
+        "caption": "Every builder and reviewer works from the same decisions.",
         "task": 480,
         "label": "Scope recorded",
         "visual": "record"
@@ -242,15 +263,53 @@ const deck = [
         "reveal": 0
       },
       {
-        "title": "Send v1 for review",
-        "caption": "The Reviewer checks v1 and returns a finding.",
+        "title": "A fresh controller for each round",
+        "caption": "It pins the snapshot, briefs a fresh reviewer and keeps the ledger.",
+        "task": 740,
+        "label": "Change v1",
+        "visual": "intake",
+        "reveal": 1
+      }
+    ]
+  },
+  {
+    "name": "Ready before review",
+    "minutes": "1½ min",
+    "states": [
+      {
+        "title": "Checks run on the exact tree",
+        "caption": "Failures from my change block it. Failures already on the base don’t.",
+        "task": 480,
+        "label": "Change v1",
+        "visual": "ready",
+        "reveal": 0
+      },
+      {
+        "title": "The ready check",
+        "caption": "No review starts until ticket.py ready passes.",
+        "task": 480,
+        "label": "Change v1",
+        "visual": "ready",
+        "reveal": 1
+      },
+      {
+        "title": "Through the ready gate",
+        "caption": "v1 passes the ready gate. Now the round can start.",
+        "task": 740,
+        "label": "Change v1",
+        "visual": "flow",
+        "readyGate": true
+      },
+      {
+        "title": "Send v1 for a full review",
+        "caption": "A full review of v1 returns a finding.",
         "task": 740,
         "label": "Change v1",
         "visual": "flow",
         "trip": "review",
         "back": true,
-        "roundTrip": "v1 · D1",
-        "station": "Finding returned",
+        "roundTrip": "v1 · full",
+        "station": "Full review · F1",
         "payload": [
           "F1 · v1",
           "The copy kept the original’s followers."
@@ -262,31 +321,60 @@ const deck = [
   },
   {
     "name": "Repair and recheck",
-    "minutes": "2 min",
+    "minutes": "2½ min",
     "states": [
       {
-        "title": "Fix it and check again",
-        "caption": "The Builder repairs F1, and v2 comes back verified.",
+        "title": "The builder repairs it",
+        "caption": "The finding goes back to the same builder.",
+        "task": 740,
+        "label": "Change v2",
+        "visual": "flow",
+        "trip": "builder",
+        "back": true,
+        "roundTrip": "F1 · v1",
+        "packetLabel": "v2",
+        "station": "Repaired F1",
+        "finding": "repaired"
+      },
+      {
+        "title": "A delta review checks the repair",
+        "caption": "v2 passes the ready gate again. The delta review checks only the repair.",
+        "task": 740,
+        "label": "Change v2",
+        "visual": "flow",
+        "trip": "review",
+        "back": true,
+        "roundTrip": "v2 · delta",
+        "station": "Delta · F1 verified",
+        "payload": [
+          "Delta · v2",
+          "F1 verified. A failed delta comes straight back."
+        ],
+        "packetLabel": "F1 · verified",
+        "finding": "verified"
+      },
+      {
+        "title": "A final full review decides",
+        "caption": "A final full review on the final snapshot decides CLEAN.",
         "task": 740,
         "label": "Checked v2",
         "visual": "flow",
         "trip": "review",
         "back": true,
-        "roundTrip": "v2 · F1",
-        "repair": true,
-        "station": "v2 check returned",
+        "roundTrip": "v2 · final",
+        "station": "CLEAN on v2",
         "payload": [
-          "F1 · Verified on v2",
-          "The copy now starts with no followers."
+          "Final · v2",
+          "Full review on the final snapshot. CLEAN."
         ],
-        "packetLabel": "F1 · v2",
+        "packetLabel": "CLEAN · v2",
         "finding": "verified"
       }
     ]
   },
   {
     "name": "What was checked",
-    "minutes": "3 min",
+    "minutes": "3½ min",
     "states": [
       {
         "title": "Keep the result with its version",
@@ -299,7 +387,7 @@ const deck = [
       },
       {
         "title": "The review has a clear endpoint",
-        "caption": "A clean review, or the push stops.",
+        "caption": "A clean review, or the push stops. The small things still get fixed.",
         "task": 740,
         "label": "Checked v2",
         "visual": "clean",
@@ -308,13 +396,13 @@ const deck = [
       },
       {
         "title": "Read before it goes out",
-        "caption": "I read every change before anyone else does.",
+        "caption": "I read the diff in reading order, with the decisions, before anyone else.",
         "task": 740,
         "label": "Checked v2",
         "visual": "flow",
         "trip": "decision",
-        "station": "Self-review",
-        "packetLabel": "Self-review · v2",
+        "station": "Self Review",
+        "packetLabel": "Self Review · v2",
         "selfReview": true
       },
       {
@@ -379,7 +467,7 @@ const deck = [
     "states": [
       {
         "title": "This is how I’ve set this up",
-        "caption": "The delegation rules are instructions. The push gate is enforced.",
+        "caption": "The rules are instructions. The two gates are enforced.",
         "task": 905,
         "label": "Ready to merge",
         "visual": "setup",
@@ -432,9 +520,13 @@ const pushGateBeat = beatTitled('The review has a clear endpoint');
 const pushGatePassBeat = beats.findIndex(beat => beat.returnPacketLabel);
 const railY = 196;
 const pushGateX = 825;
+const readyGateX = 600;
+const readyGateBeat = beats.findIndex(beat => beat.readyGate);
+// ponytail: the builder is briefed from wherever the task is, so its route starts under the task
+const builderPath = x => `M${x} 196V247Q${x} 274 ${x - 26} 274H223Q198 274 198 294`;
 const routes = {
   reader: {
-    label: 'Reader', detail: 'Separate context', x: 48, y: 16,
+    label: 'Investigator', detail: 'Read-only context', x: 48, y: 16,
     path: 'M230 196V156Q230 131 205 131H201Q182 131 182 106'
   },
   decision: {
@@ -442,8 +534,12 @@ const routes = {
     path: 'M480 196V165Q480 142 504 142H535Q560 142 560 118V106'
   },
   review: {
-    label: 'Reviewer', detail: 'Independent context', x: 737, y: 294,
+    label: 'Review round', detail: 'Fresh each round', x: 737, y: 294,
     path: 'M740 196V247Q740 274 766 274H853Q878 274 878 294'
+  },
+  builder: {
+    label: 'Builder', detail: 'Opus · one per phase', x: 48, y: 294,
+    path: builderPath(380)
   },
   human: {
     label: 'Human reviewer', detail: 'PR review', x: 800, y: 16,
@@ -539,7 +635,7 @@ const visuals = {
   evidence: `
     <div class="evidence-layout">
       <section class="context-room">
-        <span class="visual-kicker">Inside the Reader’s context</span>
+        <span class="visual-kicker">Inside the Investigator’s context</span>
         <div class="source-row"><span class="source-mark">↳</span><strong>Code path</strong><span>How the behavior starts</span></div>
         <div class="source-row"><span class="source-mark">↳</span><strong>Tests</strong><span>Cases already covered</span></div>
         <div class="source-row"><span class="source-mark">↳</span><strong>History</strong><span>Why it works this way</span></div>
@@ -552,7 +648,7 @@ const visuals = {
     </div>`,
   map: `
     <div class="document-layout">
-      <aside class="document-name"><span class="visual-kicker">Reader → Builder</span><h2>map.md</h2><p>A short map with a way back to the evidence.</p></aside>
+      <aside class="document-name"><span class="visual-kicker">Investigator → Builder</span><h2>map.md</h2><p>A short map with a way back to the evidence.</p></aside>
       <div class="document-sheet">
         <div class="document-row" data-level="0"><span class="row-number">01</span><div><h3>Current behavior</h3><p>What happens today and what the change touches.</p></div></div>
         <div class="document-row" data-level="1"><span class="row-number">02</span><div><h3>Code references</h3><p>Entry points and tests the Builder can inspect.</p></div></div>
@@ -584,9 +680,10 @@ const visuals = {
     <div class="document-layout">
       <aside class="document-name"><span class="visual-kicker">Every round</span><h2>review-ledger.md</h2><p>Each finding, its fix and its check, tied to a version.</p></aside>
       <div class="document-sheet ledger-sheet">
-        <div class="document-row"><span class="row-number">v1</span><div><h3>Round 1 · <span class="artifact-key">F1</span> Open</h3><p>The copy kept the original’s followers.</p></div></div>
-        <div class="document-row"><span class="row-number">v2</span><div><h3>Fixed · <code>copy.ts:42</code></h3><p>Copies now start with no followers.</p></div></div>
-        <div class="document-row ledger-verified"><span class="row-number">v2</span><div><h3>Round 2 · <span class="artifact-key verified-key">F1</span> Verified</h3><p>tsc ✓ · eslint ✓ · vitest ✓</p></div></div>
+        <div class="document-row"><span class="row-number">v1</span><div><h3>Full review · <span class="artifact-key">F1</span> Open</h3><p>The copy kept the original’s followers.</p></div></div>
+        <div class="document-row"><span class="row-number">v2</span><div><h3>Builder fix · <code>copy.ts:42</code></h3><p>Copies now start with no followers.</p></div></div>
+        <div class="document-row ledger-verified"><span class="row-number">v2</span><div><h3>Delta review · <span class="artifact-key verified-key">F1</span> Verified</h3><p>tsc ✓ · eslint ✓ · vitest ✓</p></div></div>
+        <div class="document-row ledger-verified"><span class="row-number">v2</span><div><h3>Final full review · CLEAN</h3><p>No Blocking or Should-fix findings</p></div></div>
       </div>
     </div>`,
   intake: `
@@ -596,12 +693,13 @@ const visuals = {
         <span class="visual-kicker">Fresh review context</span>
         <div class="brief-line" data-level="0"><b>Expected behavior</b><span>Reviewed spec + current decisions</span></div>
         <div class="brief-line decision-brief" data-level="0"><b>Current decision</b><span><span class="artifact-key decision-key">D1</span> Don’t notify on a move.</span></div>
+        <div class="brief-line controller-line" data-level="1"><b>Fresh controller</b><span>Pins v1 · briefs a fresh Sol reviewer · keeps the ledger</span></div>
       </div>
     </div>`,
   clean: `
     <div class="clean-layout">
       <section class="severity-scale">
-        <span class="visual-kicker">Round 2 · v2 findings</span>
+        <span class="visual-kicker">Final review · v2 findings</span>
         <ol>
           <li class="above"><b>Blocking</b><span>0</span></li>
           <li class="above"><b>Should-fix</b><span>0</span></li>
@@ -615,21 +713,39 @@ const visuals = {
         <h2>CLEAN</h2>
         <div class="gate-row gate-open"><b>Clean</b><span>Push and PR allowed <i>→</i> human reviewer</span></div>
         <div class="gate-row gate-blocked"><b>Not clean</b><span>A hook blocks any push or PR</span></div>
+        <div class="gate-row gate-polish"><b>Polish</b><span>The final reviewer fixes Minor and Nit. The receipt carries over.</span></div>
       </section>
     </div>`,
   fit: `
     <div class="fit-layout">
       <section><span class="visual-kicker">When I keep it light</span><h2>A small edit<br>in familiar code</h2><p>I can brief the Builder directly.</p><div class="fit-route">Brief <span>→</span> Build <span>→</span> Check</div></section>
-      <section><span class="visual-kicker">When I use more of the setup</span><h2>A long investigation<br>or several review rounds</h2><p>The handoffs have more work to carry.</p><div class="fit-route">Reader <span>→</span> Build <span>⇄</span> Review</div></section>
+      <section><span class="visual-kicker">When I use more of the setup</span><h2>A long investigation<br>or several review rounds</h2><p>The handoffs have more work to carry.</p><div class="fit-route">Investigate <span>→</span> Build <span>⇄</span> Review rounds</div></section>
       <p class="cost-note">Each review round uses time and allowance.</p>
     </div>`,
   setup: `
     <div class="setup-excerpt">
-      <div class="setup-file"><h2>CLAUDE.md</h2><span>Automatic Codex delegation · excerpt</span></div>
-      <p class="setup-rule" data-level="0">Keep Claude Code and Opus 5.5 as the main harness and substantive implementation author.</p>
-      <p class="setup-rule" data-level="1">Automatically delegate substantial investigation, reproduction, tests, verification, independent review and localized mechanical/standards/simplicity repairs to Codex.</p>
-      <p class="setup-rule" data-level="2">Group supporting work into coarse handoffs; finish small straightforward tasks directly.</p>
-      <div class="setup-hook"><span class="setup-hook-label">settings.json · PreToolUse hook · enforced</span><p><code>git push</code>, <code>gh pr create</code> → blocked without a <b>CLEAN</b> review</p></div>
+      <div class="setup-file"><h2>CLAUDE.md</h2><span>Claude and Codex · excerpt</span></div>
+      <p class="setup-rule" data-level="0">On a ticket the main thread is the orchestrator, and Opus builder children write the code.</p>
+      <p class="setup-rule" data-level="1">Codex investigates, reviews and verifies in its own context and hands back compact evidence.</p>
+      <p class="setup-rule" data-level="2">Review rounds: a fresh Opus controller child per round runs the review-loop skill and starts one fresh read-only Codex reviewer.</p>
+      <div class="setup-hook"><span class="setup-hook-label">settings.json · PreToolUse hooks · enforced</span>
+        <p>review brief → blocked until <code>ticket.py ready</code> passes</p>
+        <p><code>git push</code>, <code>gh pr create</code> → blocked without a <b>CLEAN</b> receipt</p>
+      </div>
+    </div>`,
+  ready: `
+    <div class="ready-layout">
+      <section class="ready-checks">
+        <span class="visual-kicker">checks.py · on the v1 tree</span>
+        <div class="check-row"><b>Lint</b><span class="check-pass">pass</span></div>
+        <div class="check-row"><b>Type check</b><span class="check-pass">pass</span></div>
+        <div class="check-row"><b>Unit tests</b><span class="check-baseline">1 failure · BASELINE</span><em>Already failing on the base, so it doesn’t block</em></div>
+      </section>
+      <section class="ready-verdict" data-level="1">
+        <span class="visual-kicker">ticket.py ready</span>
+        <p>Checks receipt matches the tree</p><p>Round snapshot saved</p><p>Plan reviewed · under the round cap</p>
+        <h2>READY</h2><code>READY: tree 3f9c2a1b7e04</code>
+      </section>
     </div>`,
   title: `
     <div class="bookend">
@@ -657,7 +773,7 @@ const visuals = {
         <span class="payoff-mark"><span class="payoff-num">02</span><svg class="payoff-check" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11"/><path d="M7 12.5l3.2 3.2L17 9"/></svg></span>
         <div class="payoff-want"><p>Make the working rules explicit</p><span class="payoff-before">Repeating the same asks</span></div>
         <span class="payoff-link" aria-hidden="true"><i></i></span>
-        <div class="payoff-tile"><span class="visual-kicker">CLAUDE.md</span><h3>Standing rules</h3><p>Work delegated, push gate enforced</p></div>
+        <div class="payoff-tile"><span class="visual-kicker">CLAUDE.md + hooks</span><h3>Standing rules, two gates</h3><p>Ready before review, CLEAN before push</p></div>
       </div>
       <div class="payoff-row">
         <span class="payoff-mark"><span class="payoff-num">03</span><svg class="payoff-check" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11"/><path d="M7 12.5l3.2 3.2L17 9"/></svg></span>
@@ -669,7 +785,7 @@ const visuals = {
         <span class="payoff-mark"><span class="payoff-num">04</span><svg class="payoff-check" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11"/><path d="M7 12.5l3.2 3.2L17 9"/></svg></span>
         <div class="payoff-want"><p>Stop carrying review findings</p><span class="payoff-before">Me, relaying every round</span></div>
         <span class="payoff-link" aria-hidden="true"><i></i></span>
-        <div class="payoff-tile"><span class="visual-kicker">Review loop</span><h3>Autonomous loop</h3><p>Without me in the middle</p></div>
+        <div class="payoff-tile"><span class="visual-kicker">Review rounds</span><h3>Controller, delta, final</h3><p>Without me in the middle</p></div>
       </div>
     </div>`
 };
@@ -686,7 +802,7 @@ $('deck').innerHTML = `
     <div class="stage">
       <div id="scene-visual" class="scene-visual"></div>
       <svg id="simulation" viewBox="0 0 1120 400" role="img" aria-labelledby="world-title">
-        <title id="world-title">A code change moves along the Builder’s thread. Reader, decision, internal review and human review packets travel out and back.</title>
+        <title id="world-title">A code change moves along the orchestrator’s thread. Investigator, builder, decision, review round and human review packets travel out and back.</title>
         <defs>
           <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
             <circle cx="2" cy="2" r="1" fill="currentColor" opacity=".11"/>
@@ -696,7 +812,7 @@ $('deck').innerHTML = `
         <path class="rail" d="M68 196H1048"/>
         <path id="travelled" class="rail travelled"/>
         <circle class="rail-end" cx="1048" cy="196" r="4"/>
-        <text id="thread-owner" class="diagram-label" x="68" y="236">BUILDER’S THREAD</text>
+        <text id="thread-owner" class="diagram-label" x="68" y="236">ORCHESTRATOR’S THREAD</text>
         ${Object.entries(routes).map(([id, route]) => `
           <g id="branch-${id}" class="branch" visibility="hidden">
             <path id="route-${id}" class="connector" d="${route.path}"/>
@@ -732,22 +848,6 @@ $('deck').innerHTML = `
           <g class="process-node"><rect x="789" y="50" width="136" height="54" rx="10"/><text x="805" y="83">Prompt</text></g>
           <circle class="process-packet" data-route="input-spec" r="6"/><circle class="process-packet" data-route="input-task" r="6"/><circle class="process-packet" data-route="input-prompt" r="6"/>
         </g>
-        <g id="flow-handoff" class="process-diagram" visibility="hidden" aria-hidden="true">
-          <defs><clipPath id="handoff-build-clip"><rect id="handoff-build-extent" x="230" y="186" width="0" height="20"/></clipPath></defs>
-          <path class="handoff-build-marks" clip-path="url(#handoff-build-clip)" d="${Array.from({ length: 12 }, (_, i) => `M${249 + i * 19} 191v10`).join(' ')}"/>
-          <path id="handoff-source-path" class="process-route handoff-transient" pathLength="1" d="M539 246V258Q539 270 551 270H635Q647 270 647 282V292"/>
-          <g id="handoff-source" class="process-node handoff-transient" transform="translate(538 292)">
-            <rect width="284" height="68" rx="10"/>
-            <text x="16" y="29">Opens the source it needs</text>
-            <text class="process-detail" x="16" y="51">copy.ts:42</text>
-          </g>
-          ${['Question', 'Answer'].map(label => `
-            <g id="handoff-${label.toLowerCase()}" class="packet handoff-transient">
-              <rect x="-10" y="-9" width="20" height="18" rx="5"/>
-              <path d="M-4 -2H4M-4 2H2"/>
-              <text class="handoff-packet-label" y="-18" text-anchor="middle">${label}</text>
-            </g>`).join('')}
-        </g>
         <g id="flow-reasoning" class="process-diagram opus-decisions" visibility="hidden" aria-hidden="true">
           <g id="reasoning-spec"><path class="process-route" d="M480 96V175"/><g class="process-node"><rect x="424" y="42" width="180" height="54" rx="10"/><text x="440" y="75">Feature Spec</text></g></g>
           ${[
@@ -769,6 +869,12 @@ $('deck').innerHTML = `
           <rect x="-17" y="28" width="34" height="22" rx="5"/>
           <text x="0" y="43" text-anchor="middle">D1</text>
         </g>
+        <g id="ready-gate" class="push-gate-marker" transform="translate(${readyGateX} ${railY})" visibility="hidden">
+          <path d="M0 0V23"/>
+          <path class="gate-lock" d="M-3 23V19a3 3 0 0 1 6 0v4"/>
+          <rect x="-5" y="23" width="10" height="10" rx="2"/>
+          <text x="0" y="49" text-anchor="middle">Ready gate</text>
+        </g>
         <g id="push-gate" class="push-gate-marker" transform="translate(${pushGateX} ${railY})" visibility="hidden">
           <path d="M0 0V23"/>
           <path class="gate-lock" d="M-3 23V19a3 3 0 0 1 6 0v4"/>
@@ -781,11 +887,6 @@ $('deck').innerHTML = `
           <circle class="task-core" r="12"/>
           <path class="task-icon" d="M-4 -3H4M-4 0H3M-4 3H1"/>
           <text id="task-label" x="21" y="6"></text>
-          <g id="handoff-dock" class="handoff-dock" visibility="hidden">
-            <g transform="translate(-17 28)"><rect width="41" height="22" rx="5"/><text x="20.5" y="15">Spec</text></g>
-            <g id="handoff-map-chip" transform="translate(30 28)"><rect width="59" height="22" rx="5"/><text x="29.5" y="15">map.md</text></g>
-            <g class="handoff-empty" transform="translate(95 28)"><rect width="142" height="22" rx="5"/><text x="71" y="15">decisions.md · empty</text></g>
-          </g>
         </g>
         <g id="packet" class="packet" visibility="hidden">
           <rect x="-10" y="-9" width="20" height="18" rx="5"/>
@@ -798,8 +899,8 @@ $('deck').innerHTML = `
           <text id="finding-tag-label" x="69" y="5" text-anchor="middle"></text>
         </g>
         <foreignObject id="self-review-card" x="165" y="110" width="790" height="280" visibility="hidden">
-          <section xmlns="http://www.w3.org/1999/xhtml" class="self-review-sheet" aria-label="Self-review of v2">
-            <header><h2>Self-review · v2</h2><p>tsc ✓ · eslint ✓ · vitest ✓</p></header>
+          <section xmlns="http://www.w3.org/1999/xhtml" class="self-review-sheet" aria-label="Self Review of v2">
+            <header><h2>Self Review · review.html</h2><p>tsc ✓ · eslint ✓ · vitest ✓</p></header>
             <div class="self-review-content">
               <div>
                 <ol class="self-review-files">
@@ -824,7 +925,8 @@ $('deck').innerHTML = `
 function placeTask(x) {
   $('task').setAttribute('transform', `translate(${x} ${railY})`);
   $('travelled').setAttribute('d', `M68 ${railY}H${x}`);
-  $('handoff-build-extent').setAttribute('width', Math.max(0, x - 230));
+  const ready = $('ready-gate');
+  ready.classList.toggle('passed', ready.getAttribute('visibility') === 'visible' && x >= readyGateX);
   const gate = $('push-gate');
   gate.classList.toggle('passed', gate.classList.contains('armed') && x >= pushGateX);
 }
@@ -872,12 +974,18 @@ function paintDiagram(scene, beat, arrived) {
   gate.setAttribute('visibility', beat >= pushGateBeat ? 'visible' : 'hidden');
   gate.classList.toggle('armed', beat >= pushGatePassBeat);
   gate.classList.toggle('passed', beat >= pushGatePassBeat && arrived && scene.task >= pushGateX);
-  $('thread-owner').textContent = scene.roleIntro ? 'BUILDER’S THREAD · OPUS' : 'BUILDER’S THREAD';
+  $('ready-gate').setAttribute('visibility', readyGateBeat >= 0 && beat >= readyGateBeat ? 'visible' : 'hidden');
+  $('thread-owner').textContent = scene.ownerIntro ? 'ORCHESTRATOR’S THREAD · OPUS' : 'ORCHESTRATOR’S THREAD';
+  $('thread-owner').classList.toggle('intro', !!scene.ownerIntro);
+  const builder = builderPath(scene.trip === 'builder' ? scene.task : 380);
+  $('route-builder').setAttribute('d', builder);
+  $('trace-builder').setAttribute('d', builder);
   $('packet-label').textContent = scene.packetLabel || '';
   for (const id of Object.keys(routes)) {
     const branch = $('branch-' + id);
     const active = scene.trip === id;
-    branch.setAttribute('visibility', beat >= firstBeat[id] ? 'visible' : 'hidden');
+    const hidden = id === 'builder' && scene.process === 'reasoning';
+    branch.setAttribute('visibility', beat >= firstBeat[id] && !hidden ? 'visible' : 'hidden');
     branch.classList.toggle('current', active);
     branch.classList.toggle('arrived', active && arrived);
     branch.classList.toggle('attention', active && !!(scene.pause || scene.alert));
@@ -898,8 +1006,8 @@ function paintDiagram(scene, beat, arrived) {
   const reviewReturn = arrived && !!scene.payload && scene.trip === 'review' && scene.back;
   $('route-review').classList.toggle('return-lit', !!reviewReturn);
   if (scene.payload && arrived) {
-    payload.setAttribute('transform', reviewReturn ? `translate(${scene.task - 231} 252)` : `translate(${scene.task} 112)`);
-    $('payload-route-link').setAttribute('d', reviewReturn ? 'M209 12H216Q231 12 231 -5' : '');
+    payload.setAttribute('transform', reviewReturn ? `translate(${scene.task - 200} 252)` : `translate(${scene.task} 112)`);
+    $('payload-route-link').setAttribute('d', reviewReturn ? 'M200 0V-5' : '');
     $('payload-title').textContent = scene.payload[0];
     $('payload-detail').textContent = scene.payload[1];
   }
@@ -972,16 +1080,19 @@ function renderDiagram(scene, beat, instant, fromBeat = lastBeat) {
     showSceneCopy(previous);
     $('branch-human').setAttribute('visibility', 'hidden');
     $('branch-human').classList.remove('current');
-    $('status-decision').textContent = 'Self-review';
+    $('status-decision').textContent = 'Self Review';
     const card = $('self-review-card');
     card.setAttribute('visibility', 'visible');
     $('simulation').classList.add('self-review-open');
     card.animate([{ opacity: 1 }, { opacity: 0 }], { duration: closeDuration, fill: 'forwards' });
   }
+  if (forward && scene.trip === 'review' && scene.roundTrip && !reviewReturn && !scene.reviewRule) {
+    $('ready-gate').animate([{ opacity: 1 }, { opacity: .25 }, { opacity: 1 }], { duration: 320, iterations: 2 });
+  }
   packet.classList.toggle('attention', !!(trip.pause || trip.alert || trip.reviewRule));
   packet.classList.toggle('rule-chip', !!trip.reviewRule);
   if (!duration) {
-    finish();
+    finish(forward);
     return;
   }
 
@@ -1242,50 +1353,13 @@ function renderOpening(scene, instant) {
   }
 }
 
-function renderHandoff(active, animate, fadeDock, delay) {
-  const dock = $('handoff-dock');
-  const lamp = $('branch-reader').querySelector('.station-lamp');
-  dock.getAnimations({ subtree: true }).forEach(animation => animation.cancel());
-  lamp.getAnimations().forEach(animation => animation.cancel());
-  dock.setAttribute('visibility', active || fadeDock ? 'visible' : 'hidden');
-  if (fadeDock) dock.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 220, fill: 'forwards' });
-  if (!active || !animate) return;
-
-  $('handoff-map-chip').animate([{ opacity: 1 }, { opacity: .45 }, { opacity: 1 }], { delay, duration: 600 });
-  $('handoff-source-path').animate([
-    { opacity: 1, strokeDashoffset: 1, offset: 0 },
-    { opacity: 1, strokeDashoffset: 0, offset: .36 },
-    { opacity: 1, strokeDashoffset: 0, offset: .82 },
-    { opacity: 0, strokeDashoffset: 0 }
-  ], { delay: delay + 320, duration: 2040 });
-  $('handoff-source').animate([{ opacity: 0 }, { opacity: 1, offset: .18 }, { opacity: 1, offset: .78 }, { opacity: 0 }],
-    { delay: delay + 1060, duration: 1300 });
-
-  const route = $('route-reader');
-  const railLength = 250;
-  const length = route.getTotalLength() + railLength;
-  const routeFrames = Array.from({ length: 81 }, (_, i) => {
-    const distance = length * i / 80;
-    const point = distance <= railLength ? { x: 480 - distance, y: railY } : route.getPointAtLength(distance - railLength);
-    return { transform: `translate(${point.x}px, ${point.y}px)`, opacity: 1 };
-  });
-  const outbound = routeFrames.map((frame, i) => ({ ...frame, offset: i / 80 * (1080 / 1460) }));
-  outbound.push({ ...routeFrames.at(-1), offset: 1 });
-  $('handoff-question').animate(outbound, { delay: delay + 2540, duration: 1460 });
-  lamp.animate([{ fill: 'var(--mint)' }, { fill: 'var(--mint)' }], { delay: delay + 3550, duration: 460 });
-  const returning = routeFrames.slice().reverse();
-  returning[returning.length - 1] = { ...returning.at(-1), opacity: 0 };
-  $('handoff-answer').animate(returning, { delay: delay + 4000, duration: 1190, easing: 'ease-in-out' });
-}
-
 function renderProcess(scene, animate) {
   document.querySelectorAll('.process-diagram, #task-thinking').forEach(group => {
     group.getAnimations({ subtree: true }).forEach(animation => animation.cancel());
   });
-  const handoff = scene.process === 'handoff';
   const inputs = scene.process === 'inputs';
   const reasoning = scene.process === 'reasoning';
-  for (const [id, shown] of [['flow-inputs', inputs], ['flow-handoff', handoff], ['flow-reasoning', reasoning], ['task-thinking', reasoning && !scene.trip]]) {
+  for (const [id, shown] of [['flow-inputs', inputs], ['flow-reasoning', reasoning], ['task-thinking', reasoning && !scene.trip]]) {
     $(id).setAttribute('visibility', shown ? 'visible' : 'hidden');
     $(id).setAttribute('aria-hidden', String(!shown));
   }
@@ -1299,7 +1373,6 @@ function renderProcess(scene, animate) {
   const previous = beats[lastBeat];
   const delay = (previous?.visual !== 'flow' ? 460 : 0) + (previous?.task !== scene.task ? 650 : 0);
   const motion = animate && !reduced.matches;
-  renderHandoff(handoff, motion, motion && reasoning && previous?.process === 'handoff', delay);
   const diagram = inputs ? $('flow-inputs') : reasoning ? $('flow-reasoning') : null;
   if (!diagram || !motion || scene.trip) return;
   const timing = { duration: 1500, delay, fill: 'both' };

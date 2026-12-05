@@ -534,14 +534,6 @@ h1 {
 .decision-pin text { fill: var(--mint); font: 13px ui-monospace, monospace; }
 .push-gate-marker.passed .gate-lock { visibility: hidden; }
 
-.handoff-dock rect { fill: var(--panel); stroke: #719784; stroke-width: 1; }
-.handoff-dock text { fill: var(--mint); font: 11px ui-monospace, monospace; text-anchor: middle; }
-.handoff-dock .handoff-empty rect { stroke: var(--line); }
-.handoff-dock .handoff-empty text { fill: var(--muted); }
-.handoff-build-marks { fill: none; stroke: var(--mint); stroke-width: 2; stroke-linecap: round; }
-.handoff-transient { opacity: 0; }
-#handoff-source-path { stroke: #719784; stroke-dasharray: 1; stroke-dashoffset: 1; }
-#flow-handoff .handoff-packet-label { font: 15px ui-monospace, monospace; stroke: var(--bg); stroke-width: 5px; paint-order: stroke; }
 
 #self-review-link { --signal: var(--mint); }
 .self-review-sheet { background: #19221e; border: 1px solid #719784; border-radius: 14px; padding: 12px 18px; color: var(--fg); font-size: 16px; }
@@ -563,6 +555,7 @@ h1 {
 .self-review-revision { display: grid; grid-template-columns: max-content 1fr; align-items: start; gap: 5px; }
 .self-review-revision del { display: block; }
 #simulation.self-review-open #branch-review .station,
+#simulation.self-review-open #branch-builder .station,
 #simulation.self-review-open #thread-owner { opacity: 0; }
 @media (prefers-reduced-motion: no-preference) {
   #branch-review .station, #thread-owner { transition: opacity 180ms ease; }
@@ -638,3 +631,22 @@ h1 {
 @media (prefers-reduced-motion: reduce) { .bookend-thread i { animation: none; left: calc(100% - 12px); } }
 .bookend-slide .stage { border-color: transparent; }
 .bookend-slide #simulation { opacity: 0; } /* ponytail: markers set visibility=visible on themselves, so parent visibility alone leaks */
+
+/* builder route only shows while a brief or repair travels it */
+#route-builder { visibility: hidden; }
+#branch-builder.current #route-builder { visibility: visible; }
+#thread-owner.intro { fill: var(--mint); }
+.controller-line b { color: var(--mint); }
+.gate-row.gate-polish b { color: var(--mint); }
+.setup-hook p + p { margin-top: 4px; }
+.ready-layout { display: grid; grid-template-columns: 1.1fr 1fr; gap: 8%; align-items: center; padding-block: 12px; }
+.check-row { display: grid; grid-template-columns: 9em 1fr; gap: 4px 16px; align-items: baseline; padding: 12px 0; border-top: 1px solid var(--line); font-size: clamp(16px, 1.5vw, 24px); }
+.check-row b { font-weight: 500; }
+.check-row span { font-family: ui-monospace, monospace; }
+.check-pass { color: var(--mint); }
+.check-baseline { color: var(--muted); }
+.check-row em { grid-column: 2; font-style: normal; color: var(--muted); font-size: clamp(13px, 1.1vw, 17px); }
+.ready-verdict p { color: var(--muted); font-size: clamp(14px, 1.3vw, 21px); padding: 6px 0; }
+.ready-verdict h2 { color: var(--mint); font-family: ui-monospace, monospace; font-size: clamp(40px, 5vw, 76px); letter-spacing: -.04em; margin: 14px 0 6px; }
+.ready-verdict code { color: var(--muted); font-size: clamp(12px, 1vw, 16px); }
+@media (max-width: 760px) { .ready-layout { grid-template-columns: 1fr; gap: 24px; } }
