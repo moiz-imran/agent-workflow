@@ -2,6 +2,10 @@
 
 How I run ticket work with AI agents: an orchestrator that decides, builders that write the code, fresh reviewers that check it, and scripts that refuse to let anything move on until the evidence is there. I use it on real client tickets.
 
+[![CI](https://github.com/moiz-imran/agent-workflow/actions/workflows/ci.yml/badge.svg)](https://github.com/moiz-imran/agent-workflow/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/moiz-imran/agent-workflow/badge)](https://scorecard.dev/viewer/?uri=github.com/moiz-imran/agent-workflow)
+
 [![The workflow: orchestrator, investigator, builder, review round, self review and gates](stack/stack.gif)](https://moiz-imran.github.io/agent-workflow/stack/)
 
 It isn't a framework. It's a playbook, a few skills, standards files, templates and some standard-library Python scripts wired in as hooks.
@@ -66,10 +70,6 @@ Use it when the work is big enough to justify the handoffs: real decisions, seve
 | `raises.py` | Drafts the outcomes an external-service call can return, for the decision that says how each is handled. |
 | `corpus-diff.py` | Runs a parser or matcher over a fixed set of real inputs before and after a repair, so silent behaviour changes show up. |
 
-To lint them, install ruff 0.17.6 (`pip install ruff==0.17.6`) and run `ruff check .` from the repository root. The rules are in `ruff.toml`.
-
-Agents that change this repo should read [`AGENTS.md`](AGENTS.md). It is not one of the templates you install.
-
 ## Set it up
 
 You need the agents your `roles.toml` names, Git, and Python 3.11 or newer. My defaults use [Claude Code](https://code.claude.com/docs/en/setup) and the [Codex CLI](https://github.com/openai/codex), signed in. macOS and Linux are tested; on Windows, use WSL.
@@ -115,6 +115,23 @@ Ask your orchestrator for something real in a gated repo, for example: *"ABC-12:
 ## Keep private things private
 
 Ticket folders, evidence archives, client add-ons with real names, and `outcomes.csv` stay on your machine. The `.gitignore` excludes the archive folders; keep anything client-specific out of a public fork.
+
+## Development
+
+There is no build step. From the repository root, with Python 3.11 or newer and ruff 0.17.6 (`pip install ruff==0.17.6`):
+
+```sh
+ruff check .
+python3 -I bin/test_tools.py
+python3 -I bin/review-gate.py test
+python3 -B -m unittest discover -s eval/tests
+```
+
+[CONTRIBUTING.md](CONTRIBUTING.md) lists every check that CI runs. Agents that change this repo should read [`AGENTS.md`](AGENTS.md). It is not one of the templates you install.
+
+## Contributing and security
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) and the [code of conduct](CODE_OF_CONDUCT.md). Report vulnerabilities privately, as [SECURITY.md](SECURITY.md) describes.
 
 ## Related
 
