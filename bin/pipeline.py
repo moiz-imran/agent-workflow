@@ -33,7 +33,7 @@ import tomllib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import ticket as T  # noqa: E402
+import ticket as T
 
 RECEIPTS = Path("/tmp").resolve() / "agent-review-receipts"  # review-gate.py writes these
 OVERRIDES = Path.home() / "agent-workflow" / "gate-overrides.log"  # review-gate.py logs each approved skip here
@@ -59,7 +59,7 @@ def load(folder):
 
 def decisions(folder):
     d = folder / "decisions.md"
-    return sorted(set(re.findall(r"^\s*(?:#+\s*|- \*\*|\*\*)?(D\d+)\b", d.read_text(), re.M)),
+    return sorted(set(re.findall(r"^\s*(?:#+\s*|- \*\*|\*\*)?(D\d+)\b", d.read_text(), re.MULTILINE)),
                   key=lambda x: int(x[1:])) if d.exists() else []
 
 
@@ -118,7 +118,7 @@ def pushed(repo):
     """The checkout has no local edits and its branch matches its upstream: the PR has this exact code."""
     try:
         return not T.git(repo, "status", "--porcelain") and not T.git(repo, "rev-list", "@{u}..HEAD")
-    except Exception:  # no upstream yet
+    except Exception:  # noqa: BLE001 - no upstream yet, or git fails for another reason: either way not pushed
         return False
 
 
@@ -129,8 +129,8 @@ def plan(ticket, folder, s, final, write=True):
     m = folder / "map.md"
     if not s["small"] and not m.exists():
         return 0, "investigate", "no map.md", "investigate", h + [
-            "Role: investigator (read-only). Write map.md as the playbook's Scratch files section says, "
-            "including the fieldrefs.py checklist for every stored field the ticket changes, and end with the NEEDS_DECISION list."]
+            ("Role: investigator (read-only). Write map.md as the playbook's Scratch files section says, "
+            "including the fieldrefs.py checklist for every stored field the ticket changes, and end with the NEEDS_DECISION list.")]
     if m.exists():
         unmarked = sum(1 for line in m.read_text().splitlines() if re.match(r"\s*- \[ \]", line))
         if unmarked:
@@ -180,13 +180,13 @@ def plan(ticket, folder, s, final, write=True):
     notes = folder / f"{name}-integrity.md"
     return 0, f"review r{n + 1}", f"{name} is saved and ready", f"review-{name}-r{n + 1}", hr + [
         *(["Final: yes"] if final else []),
-        *([f"Integrity observations: {notes}. Name this file in the reviewer's brief. It lists added skips "
-           "and suppressions, removed tests and changed check config. Each one is a lead to judge, not a finding."]
+        *([(f"Integrity observations: {notes}. Name this file in the reviewer's brief. It lists added skips "
+           "and suppressions, removed tests and changed check config. Each one is a lead to judge, not a finding.")]
           if notes.exists() else []),
-        f"Role: review controller for round {n + 1} of {name}. Review only the Checkout. Read the Related repos only for context. "
+        (f"Role: review controller for round {n + 1} of {name}. Review only the Checkout. Read the Related repos only for context. "
         "Run the review-loop skill as the controller; start the reviewer with "
         f"`orca orchestration worker-start --environment local {role('reviewer')} --worktree current --spec-file <its brief>`. "
-        "Record the outcomes row and return one result."]
+        "Record the outcomes row and return one result.")]
 
 
 STALE_DAYS = 14  # status hides tickets untouched this long; their /tmp folders linger after shipping
@@ -196,7 +196,7 @@ def checkout_name(path):
     """The repo name outcomes.csv uses; Orca's workspaces/<repo>/<name> layout when the checkout is gone."""
     try:
         return T.repo_name(Path(path))
-    except Exception:
+    except Exception:  # noqa: BLE001 - a removed checkout raises from git or the path; fall back to the folder name
         return Path(path).parent.name.lower()
 
 
@@ -211,7 +211,7 @@ def status(folder):
         verdict = {0: "NEXT", 2: "STOP", 3: "DONE"}[code]
     except LookupError as e:
         verdict, phase, why = "ERROR", "checkout gone", str(e)
-    except Exception as e:  # a removed checkout or an older scratch layout; show it, don't hide the ticket
+    except Exception as e:  # noqa: BLE001 - a removed checkout or an older scratch layout; show it, don't hide the ticket
         verdict, phase, why = "ERROR", "?", f"{type(e).__name__}: {e}"
     repos = {checkout_name(p): {"repo": checkout_name(p), "path": p, "builder": s.get("builders", {}).get(p), "rounds": [], "human": None} for p in s["repos"]}
     for r in T.outcome_rows(folder):

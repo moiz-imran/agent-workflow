@@ -19,7 +19,6 @@ import csv
 import datetime as dt
 import hashlib
 import importlib.util
-import os
 import re
 import shutil
 import sqlite3
@@ -80,7 +79,8 @@ def add(a):
     if not path.exists() and archived:  # scratch folder gone: archive would copy a one-row file over the old rows
         shutil.copy(archived[0], path)
     if not human and path.exists():
-        taken = {(r[2], r[3]) for r in csv.reader(open(path)) if len(r) > 3}
+        with open(path) as f:
+            taken = {(r[2], r[3]) for r in csv.reader(f) if len(r) > 3}
         if (row[2], a.round) in taken:
             nxt = max(int(r) for repo, r in taken if repo == row[2] and r.isdigit()) + 1
             sys.exit(f"round {a.round} already has a row for {row[2]}; a new review (even on the same tree) is round {nxt}")
@@ -89,7 +89,10 @@ def add(a):
     print(",".join(row), "->", path)
 
 
-def codex_tokens(since, db=Path.home() / ".codex" / "state_5.sqlite"):
+CODEX_DB = Path.home() / ".codex" / "state_5.sqlite"
+
+
+def codex_tokens(since, db=CODEX_DB):
     """Threads and total tokens per ticket from Codex's thread index.
 
     Codex keeps most rollouts out of ~/.codex/sessions now, so the jsonl scan saw 13 of 144 threads in the
@@ -119,7 +122,8 @@ def stats(a):
         gate.archive()
     except OSError as e:
         print(f"(archive skipped: {e}; using the last combined file)", file=sys.stderr)
-    rows = [r for r in csv.DictReader(open(COMBINED)) if r["date"][:10] >= a.since]
+    with open(COMBINED) as f:
+        rows = [r for r in csv.DictReader(f) if r["date"][:10] >= a.since]
     by = defaultdict(list)
     for r in rows:
         by[r["ticket"]].append(r)

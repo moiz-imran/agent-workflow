@@ -16,7 +16,7 @@ TICKET = f"TEST-TOOLS-{os.getpid()}"
 
 
 def sh(*a, cwd, ok=True):
-    p = subprocess.run(list(a), cwd=cwd, capture_output=True, text=True)
+    p = subprocess.run(list(a), check=False, cwd=cwd, capture_output=True, text=True)
     if ok and p.returncode:
         raise AssertionError(f"{a}: {p.stdout}{p.stderr}")
     return p
@@ -188,7 +188,7 @@ def main():
     (home / "agent-workflow" / "clients" / "c" / "tickets" / gone).mkdir(parents=True)
     (home / "agent-workflow" / "clients" / "c" / "tickets" / gone / "outcomes.csv").write_text(f"2026-11-01,{gone},demo-repo,1,,,,,,,CLEAN,,,,\n")
     add = [sys.executable, "-I", str(BIN / "outcomes.py"), "add", "--ticket", gone, *human[4:], "--pr-lines", "9"]
-    assert subprocess.run(add, cwd=repo, capture_output=True, env={**os.environ, "HOME": str(home)}).returncode == 0
+    assert subprocess.run(add, cwd=repo, check=False, capture_output=True, env={**os.environ, "HOME": str(home)}).returncode == 0
     assert [r.split(",")[3] for r in Path(f"/tmp/{gone}/outcomes.csv").read_text().splitlines()] == ["1", "human"]
     shutil.rmtree(f"/tmp/{gone}")
 
@@ -249,7 +249,7 @@ def main():
     (gbin / "gates.toml").write_text('review_skills = ["review-loop"]\n')
 
     def hook(tool_name, tool_input):
-        p = subprocess.run([sys.executable, "-I", str(gbin / "review-gate.py")], cwd=repo, capture_output=True, text=True,
+        p = subprocess.run([sys.executable, "-I", str(gbin / "review-gate.py")], check=False, cwd=repo, capture_output=True, text=True,
                            input=json.dumps({"tool_name": tool_name, "tool_input": tool_input, "cwd": str(repo)}))
         assert p.returncode == 0, p.stderr
         return json.loads(p.stdout)["hookSpecificOutput"]["permissionDecisionReason"] if p.stdout.strip() else None
@@ -281,14 +281,14 @@ def main():
                                            "cache_read_input_tokens": 1000, "output_tokens": 7}}})
     (cl / "s.jsonl").write_text("\n".join([msg("m1", "r1"), msg("m1", "r1"), msg("m2", "r2")]) + "\n")
     p = subprocess.run([sys.executable, "-I", str(BIN / "usage.py"), "--ticket", "ABC-12", "--csv"],
-                       capture_output=True, text=True, env={**os.environ, "HOME": str(home)})
+                       check=False, capture_output=True, text=True, env={**os.environ, "HOME": str(home)})
     assert p.returncode == 0, p.stderr
     assert "/w/abc-12-fix,claude,2026-12-01,1,4,100,2000,14,0" in p.stdout, p.stdout
     assert "/w/abc-12-fix,codex,2026-12-01,1,100,0,300,30,5" in p.stdout, p.stdout
     # --save keeps the larger row: a rerun after the Claude transcript is deleted loses nothing.
     out = d / "usage.csv"
     save = lambda: subprocess.run([sys.executable, "-I", str(BIN / "usage.py"), "--ticket", "abc-12", "--save", "--out", str(out)],
-                                  capture_output=True, text=True, env={**os.environ, "HOME": str(home)})
+                                  check=False, capture_output=True, text=True, env={**os.environ, "HOME": str(home)})
     assert save().returncode == 0
     (cl / "s.jsonl").write_text(msg("m1", "r1") + "\n")
     (cl / "t.jsonl").write_text(msg("m3", "r3") + "\n")  # now 2 sessions with less use: replaces the row

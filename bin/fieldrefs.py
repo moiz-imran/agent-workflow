@@ -69,7 +69,7 @@ def use_repo_python(paths):
         for root in (common[0], os.path.dirname(common[1])):
             py = os.path.join(root, ".venv", "bin", "python")
             if os.path.exists(py):
-                ver = sp.run([py, "-c", "import sys;print(sys.version_info[:2])"], capture_output=True, text=True).stdout.strip()
+                ver = sp.run([py, "-c", "import sys;print(sys.version_info[:2])"], check=False, capture_output=True, text=True).stdout.strip()
                 if ver != str(sys.version_info[:2]):
                     os.environ["AGENT_TOOLS_REEXEC"] = "1"
                     os.execv(py, [py, "-I", *sys.argv])
@@ -86,7 +86,8 @@ class Index:
             name = os.path.basename(os.path.abspath(root))
             for p in py_files(root, tests):
                 try:
-                    src = open(p, encoding="utf-8").read()
+                    with open(p, encoding="utf-8") as fh:
+                        src = fh.read()
                     tree = ast.parse(src)
                 except (SyntaxError, UnicodeDecodeError) as e:
                     self.skipped.append(f"{p}: {type(e).__name__}")

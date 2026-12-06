@@ -1,19 +1,23 @@
 """Run: python3 -I ~/agent-workflow/bin/test_fieldrefs.py"""
-import os, subprocess, sys, tempfile
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
 
 d = tempfile.mkdtemp()
 os.makedirs(f"{d}/repo/pkg")
-open(f"{d}/repo/pkg/store.py", "w").write(
+Path(f"{d}/repo/pkg/store.py").write_text(
     "class Repo:\n"
     "    async def read_ctx(self, qid):\n"
     "        return doc['orderContext']\n"
     "    def unrelated(self):\n"
     "        return 'orderContextual'\n")
-open(f"{d}/repo/pkg/service.py", "w").write(
+Path(f"{d}/repo/pkg/service.py").write_text(
     "class Svc:\n"
     "    async def show(self, q):\n"
     "        return await self._repo.read_ctx(q)\n")
-open(f"{d}/repo/pkg/api.py", "w").write(
+Path(f"{d}/repo/pkg/api.py").write_text(
     "async def route(svc):\n"
     "    return await svc.show(1)\n")
 here = os.path.dirname(os.path.abspath(__file__))

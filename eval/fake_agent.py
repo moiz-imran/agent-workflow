@@ -6,11 +6,11 @@ solution/ is copied only by the fake Builder; findings.json is a Reader response
 """
 import json
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 EVAL = Path(__file__).resolve().parent
 

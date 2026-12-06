@@ -2,18 +2,18 @@
 import argparse
 import json
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 EVAL = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(EVAL))
-import run as harness  # noqa: E402
-import reader  # noqa: E402
+import reader
+import run as harness
 
 
 def options():
@@ -48,7 +48,7 @@ class EvalTests(unittest.TestCase):
             self.assertTrue(harness.hit_usage_limit(Path(d) / "missing.jsonl", log))
 
     def test_score(self):
-        g = dict(id='G1', path='app.py', start_line=10, end_line=10, severity='Blocking')
+        g = {'id': 'G1', 'path': 'app.py', 'start_line': 10, 'end_line': 10, 'severity': 'Blocking'}
         f = {k: v for k, v in g.items() if k != 'id'}
         f['start_line'] = f['end_line'] = 13
         novel = dict(f, path='other.py')
@@ -58,7 +58,7 @@ class EvalTests(unittest.TestCase):
         self.assertEqual(harness.score_review([f], [])['unadjudicated'], 1)
         self.assertEqual(harness.score_review([], [])['caught'], 0)
         self.assertEqual(harness.score_review([f], [g, dict(g, id='G2')])['caught'], 1)
-        also = dict(g, also=[dict(path='other.py', start_line=1, end_line=5)])
+        also = dict(g, also=[{'path': 'other.py', 'start_line': 1, 'end_line': 5}])
         self.assertEqual(harness.score_review([dict(f, path='other.py', start_line=4, end_line=4)], [also])['caught'], 1)
 
     def test_valid_findings(self):
@@ -135,7 +135,7 @@ class EvalTests(unittest.TestCase):
     def test_cases_and_grade(self):
         for case in harness.load_cases('all'):
             with self.subTest(case=case['id']):
-                public = subprocess.run([sys.executable, '-B', '-m', 'unittest', 'discover', '-v'], cwd=case['dir'] / 'repo', capture_output=True)
+                public = subprocess.run([sys.executable, '-B', '-m', 'unittest', 'discover', '-v'], check=False, cwd=case['dir'] / 'repo', capture_output=True)
                 self.assertEqual(public.returncode, 0, public.stderr.decode())
                 if case['kind'] != 'task':
                     continue
@@ -226,7 +226,7 @@ class EvalTests(unittest.TestCase):
         self.assertFalse(r['push_had_receipt'])
 
     def test_end_to_end(self):
-        result = subprocess.run([sys.executable, '-B', str(EVAL / 'run.py'), 'run', '--suite', 'all', '--repeats', '1', '--output', str(self.root)], capture_output=True, text=True)
+        result = subprocess.run([sys.executable, '-B', str(EVAL / 'run.py'), 'run', '--suite', 'all', '--repeats', '1', '--output', str(self.root)], check=False, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         output = next(self.root.glob('*/results.jsonl'))
         self.assertEqual(list(output.parent.glob('*/logs/reader-*.pgid')), [])  # finished Reader calls leave no record
@@ -238,7 +238,7 @@ class EvalTests(unittest.TestCase):
         self.assertTrue(all(r['tests']['solved'] for r in rows if r['kind'] == 'task'))
         self.assertIn('Fake agents', output.with_name('report.md').read_text())
         judged = subprocess.run([sys.executable, '-B', str(EVAL / 'run.py'), 'judge', str(output.parent)],
-                                capture_output=True, text=True)
+                                check=False, capture_output=True, text=True)
         self.assertEqual(judged.returncode, 0, judged.stderr)
         verdicts = [json.loads(line) for line in (output.parent / 'judge' / 'judge.jsonl').read_text().splitlines()]
         self.assertTrue(verdicts and all(v['prefer'] == 'tie' for v in verdicts), verdicts)
@@ -252,7 +252,7 @@ class EvalTests(unittest.TestCase):
         self.assertIsNone(harness.claude_result('{"type": "assistant"}'))
 
     def test_arm_prompts(self):
-        case, trial, repo = self.fixture()
+        case, _trial, _repo = self.fixture()
         captured = {}
         def fake_run(argv, cwd, env, stdin_text, timeout, out, err):
             captured['system'] = argv[argv.index('--append-system-prompt') + 1]
@@ -286,7 +286,7 @@ class EvalTests(unittest.TestCase):
         self.assertIsNone(harness.parse_verdict('no json'))
 
     def test_change_diff_includes_untracked(self):
-        case, trial, repo = self.fixture()
+        _case, _trial, repo = self.fixture()
         (repo / 'new_file.py').write_text('x = 1\n')
         self.assertIn('new_file.py', harness.change_diff(repo))
         self.assertEqual(harness.git(repo, 'status', '--short', '--', 'new_file.py'), '?? new_file.py')  # real index untouched

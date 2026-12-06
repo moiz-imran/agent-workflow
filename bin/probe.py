@@ -58,7 +58,7 @@ def find_cases(rows, lookup=tree_file):
             continue
         p = prior[-1]
         seen.add((r["ticket"], p["snapshot"]))
-        base, f = lookup(r["ticket"], p["snapshot"])
+        base, _f = lookup(r["ticket"], p["snapshot"])
         cases.append({
             "ticket": r["ticket"], "repo": p["repo"], "round": p["round"], "tree": p["snapshot"],
             "base": base or "", "checkout": "", "bugs": num(r["human_bugs_found"]),
@@ -118,13 +118,13 @@ def run(a):
         try:
             r = subprocess.run(["codex", "exec", "-m", REVIEWER["model"], "-c", f'model_reasoning_effort="{REVIEWER["effort"]}"',
                                 "-s", "read-only", "-C", wt, "-o", str(dest), "-"],
-                               input=brief(c, wt, swaps), text=True, capture_output=True, timeout=3600)
+                               input=brief(c, wt, swaps), text=True, check=False, capture_output=True, timeout=3600)
             print(f"{'done' if r.returncode == 0 else 'FAILED'} {dest.name}")
             if r.returncode:
                 dest.unlink(missing_ok=True)
                 print(r.stderr[-500:])
         finally:
-            subprocess.run(["git", "-C", c["checkout"], "worktree", "remove", "--force", wt], capture_output=True)
+            subprocess.run(["git", "-C", c["checkout"], "worktree", "remove", "--force", wt], check=False, capture_output=True)
 
 
 def findings(text):
@@ -135,7 +135,7 @@ def findings(text):
 
 
 def tally(case, fs):
-    pats = [re.compile(m, re.I) for m in case["match"]]
+    pats = [re.compile(m, re.IGNORECASE) for m in case["match"]]
     hit = [f for f in fs if any(p.search(f"{f.get('title', '')} {f.get('detail', '')}") for p in pats)]
     return bool(hit), len(fs) - len(hit)
 
@@ -165,11 +165,11 @@ def score(a):
 
 
 def test():
-    rows = [dict(ticket="T-1", repo="r", round="1", snapshot="aaa", status="FINDINGS", human_bugs_found=""),
-            dict(ticket="T-1", repo="r", round="2", snapshot="bbb", status="CLEAN", human_bugs_found=""),
-            dict(ticket="T-1", repo="r", round="human", snapshot="bbb", status="CHANGES_REQUESTED", human_bugs_found="1"),
-            dict(ticket="T-1", repo="r", round="human", snapshot="bbb", status="APPROVED", human_bugs_found="1"),
-            dict(ticket="T-2", repo="r", round="human", snapshot="x", status="APPROVED", human_bugs_found="2")]
+    rows = [{"ticket": "T-1", "repo": "r", "round": "1", "snapshot": "aaa", "status": "FINDINGS", "human_bugs_found": ""},
+            {"ticket": "T-1", "repo": "r", "round": "2", "snapshot": "bbb", "status": "CLEAN", "human_bugs_found": ""},
+            {"ticket": "T-1", "repo": "r", "round": "human", "snapshot": "bbb", "status": "CHANGES_REQUESTED", "human_bugs_found": "1"},
+            {"ticket": "T-1", "repo": "r", "round": "human", "snapshot": "bbb", "status": "APPROVED", "human_bugs_found": "1"},
+            {"ticket": "T-2", "repo": "r", "round": "human", "snapshot": "x", "status": "APPROVED", "human_bugs_found": "2"}]
     cs = find_cases(rows, lookup=lambda t, tree: ("base1", None))
     assert [(c["ticket"], c["tree"], c["base"]) for c in cs] == [("T-1", "bbb", "base1")], cs  # no dup, T-2 has no CLEAN
     case = {"match": [r"en.?dash", "U\\+2013"]}
@@ -195,7 +195,7 @@ def test():
         g("reset", "-q", "--hard")
         materialize(str(repo), base, tree, wt)
         assert (Path(wt) / "a.py").read_text() == "new\n" and (Path(wt) / "b.py").exists()
-        assert "b.py" in subprocess.run(["git", "-C", wt, "diff", "--stat", base], capture_output=True, text=True).stdout
+        assert "b.py" in subprocess.run(["git", "-C", wt, "diff", "--stat", base], check=False, capture_output=True, text=True).stdout
     print("probe.py: ok")
 
 
@@ -216,7 +216,8 @@ def main():
     sub.add_parser("test")
     a = ap.parse_args()
     if a.cmd == "cases":
-        cases = find_cases(list(csv.DictReader(open(COMBINED))))
+        with open(COMBINED) as f:
+            cases = find_cases(list(csv.DictReader(f)))
         Path(a.out).parent.mkdir(parents=True, exist_ok=True)
         if Path(a.out).exists():
             sys.exit(f"{a.out} exists; it may hold hand-written bugs. Move it or pass --out.")

@@ -85,7 +85,8 @@ def export(cwd, ref, dest):
     with tempfile.TemporaryFile() as f:
         subprocess.run(["git", "-C", str(cwd), "archive", ref], stdout=f, check=True)
         f.seek(0)
-        tarfile.open(fileobj=f).extractall(dest, filter="data")
+        with tarfile.open(fileobj=f) as tar:
+            tar.extractall(dest, filter="data")
     # Untracked dependencies the commands need; without them every base check fails and hides new failures.
     # ponytail: the checkout's installed node_modules, not the base's lockfile; a dependency bump shows up as NEW.
     for root in (Path(cwd), Path(git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir")).parent):
@@ -171,7 +172,7 @@ def run_checks(cmds, cwd, python, logdir, label, tests=(), changed=()):
         argv = []
         for part in shlex.split(cmd):
             argv += list(tests) if part == "{tests}" else list(changed) if part == "{changed}" else [part.format(python=python)]
-        p = subprocess.run(argv, cwd=cwd, capture_output=True, text=True)
+        p = subprocess.run(argv, check=False, cwd=cwd, capture_output=True, text=True)
         text = (p.stdout + p.stderr).replace(f"{Path(cwd).resolve()}/", "").replace(f"{cwd}/", "")  # head and base paths compare
         if python and Path(python).parent.parent.name == ".venv":  # base runs in a temp export with the head's venv
             text = text.replace(f"{Path(python).absolute().parents[2]}/", "")  # absolute, not resolve: venv python is a symlink

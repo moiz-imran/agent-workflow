@@ -21,10 +21,9 @@ import csv
 import json
 import re
 import subprocess
-from collections import Counter
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 
 HOME = Path.home() / "agent-workflow"
@@ -63,7 +62,7 @@ def new_comments(since):
                  + gh("api", "--paginate", f"{base}/pulls/{n}/reviews"))
         for c in items:
             when = c.get("updated_at") or c.get("submitted_at") or ""
-            if when and is_bot(c["user"]["login"]) and datetime.fromisoformat(when.replace("Z", "+00:00")).timestamp() > since:
+            if when and is_bot(c["user"]["login"]) and datetime.fromisoformat(when).timestamp() > since:
                 out.append((pr["url"], c["user"]["login"], c.get("html_url", "")))
     return out
 
@@ -158,14 +157,14 @@ def demo():
             {"ticket": "AB-4", "repo": "svc-short", "round": "1", "date": "2026-11-01"}]
     pr = lambda n, t, repo: {"url": f"u{n}", "number": n, "title": t, "repository": {"name": repo}}
     rv = lambda who, state, day: {"author": {"login": who}, "state": state, "submittedAt": day + "T10:00:00Z"}
-    detail = {1: dict(baseRefName="main", state="MERGED", mergedAt="2026-11-09T00:00:00Z",
-                      reviews=[rv("ann", "CHANGES_REQUESTED", "2026-11-04"), rv("ann", "APPROVED", "2026-11-08"),
-                               rv("coderabbitai", "APPROVED", "2026-11-08")]),
-              2: dict(baseRefName="main", state="MERGED", mergedAt="2026-11-07T00:00:00Z",
-                      reviews=[rv("bob", "COMMENTED", "2026-11-06")]),
-              3: dict(baseRefName="release/nov", state="MERGED", mergedAt="2026-11-07T00:00:00Z", reviews=[]),
-              4: dict(baseRefName="main", state="MERGED", mergedAt="2026-11-07T00:00:00Z", reviews=[]),
-              5: dict(baseRefName="main", state="MERGED", mergedAt="2026-11-07T00:00:00Z", reviews=[rv("ann", "APPROVED", "2026-11-06")])}
+    detail = {1: {"baseRefName": "main", "state": "MERGED", "mergedAt": "2026-11-09T00:00:00Z",
+                      "reviews": [rv("ann", "CHANGES_REQUESTED", "2026-11-04"), rv("ann", "APPROVED", "2026-11-08"),
+                               rv("coderabbitai", "APPROVED", "2026-11-08")]},
+              2: {"baseRefName": "main", "state": "MERGED", "mergedAt": "2026-11-07T00:00:00Z",
+                      "reviews": [rv("bob", "COMMENTED", "2026-11-06")]},
+              3: {"baseRefName": "release/nov", "state": "MERGED", "mergedAt": "2026-11-07T00:00:00Z", "reviews": []},
+              4: {"baseRefName": "main", "state": "MERGED", "mergedAt": "2026-11-07T00:00:00Z", "reviews": []},
+              5: {"baseRefName": "main", "state": "MERGED", "mergedAt": "2026-11-07T00:00:00Z", "reviews": [rv("ann", "APPROVED", "2026-11-06")]}}
     prs = [pr(1, "feat(AB-1): x", "svc"), pr(2, "fix(AB-2): y", "web"), pr(3, "AB-3 release pick", "svc"),
            pr(4, "fix(ZZ-9): not ours", "svc"), pr(5, "fix(AB-4): old alias", "svc-long")]
     got = human_gaps(rows, prs, lambda p: detail[p["number"]])

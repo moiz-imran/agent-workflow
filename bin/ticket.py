@@ -34,11 +34,11 @@ import sys
 import tempfile
 from pathlib import Path
 
-RAISED = re.compile(r"\*\*(F[\w-]*\d[\w-]*)\b[^*\n]*?\b(Blocking|Should-fix|CRITICAL)\b", re.I)
+RAISED = re.compile(r"\*\*(F[\w-]*\d[\w-]*)\b[^*\n]*?\b(Blocking|Should-fix|CRITICAL)\b", re.IGNORECASE)
 CLOSED = re.compile(r"\b(F[\w-]*\d[\w-]*(?:\s*[/,]\s*F[\w-]*\d[\w-]*)*)\b[^.\n]{0,80}?"
-                    r"\b(closed|resolved|fixed|withdrawn|superseded|verified)\b", re.I)
-CLEAN = re.compile(r"^(?:- )?(?:\*\*)?CLEAN\b", re.M)
-ROUND = re.compile(r"^## Round (\d+)", re.M)
+                    r"\b(closed|resolved|fixed|withdrawn|superseded|verified)\b", re.IGNORECASE)
+CLEAN = re.compile(r"^(?:- )?(?:\*\*)?CLEAN\b", re.MULTILINE)
+ROUND = re.compile(r"^## Round (\d+)", re.MULTILINE)
 # ponytail: one cap for every repo; median ticket needs 2-8 rounds, the 38-50 round outliers burned ~36% of Codex tokens.
 ROUND_CAP = 10
 
@@ -131,7 +131,7 @@ def unrecorded_reviews(folder, repo):
 
     ponytail: compares counts, not review ids; a row logged for the wrong review still counts."""
     try:
-        p = subprocess.run(["gh", "pr", "view", "--json", "number,reviews"], cwd=repo, capture_output=True,
+        p = subprocess.run(["gh", "pr", "view", "--json", "number,reviews"], cwd=repo, check=False, capture_output=True,
                            text=True, timeout=20)
         pr = json.loads(p.stdout) if p.returncode == 0 else None
     except (OSError, subprocess.TimeoutExpired, ValueError):
@@ -165,7 +165,7 @@ def status(a, folder):
         opened = open_findings(text)
         print(f"   open findings: {', '.join(f'{f} ({s})' for f, s in opened) or 'none'}")
     if a.repo:
-        name, tree, saved, problems = code_state(folder, a.repo)
+        name, tree, _saved, problems = code_state(folder, a.repo)
         print(f"\n## current code ({name}, tree {tree[:12]})")
         for p in problems or ["checks receipt and saved round match the current code"]:
             print(f"   {p}")
@@ -188,14 +188,14 @@ def ready(a, folder):
         problems.append(gap)
     d = folder / "decisions.md"
     dtext = d.read_text() if d.exists() else ""
-    raised = [int(n) for n in re.findall(r"^\s*Round cap (\d+):.*Approved by user", dtext, re.M | re.I)]
+    raised = [int(n) for n in re.findall(r"^\s*Round cap (\d+):.*Approved by user", dtext, re.MULTILINE | re.IGNORECASE)]
     cap = max([ROUND_CAP, *raised])
     if saved and max(saved) > cap:
         problems.append(f"round {max(saved)} is past the round cap of {cap}. Stop repairing and ask the user whether a "
                         "requirement, decision or the scope is wrong; to continue anyway, record "
                         "'Round cap <n>: Approved by user <date>' in decisions.md")
     if a.final:
-        waived = re.search(r"^\s*No real run:", dtext, re.M)
+        waived = re.search(r"^\s*No real run:", dtext, re.MULTILINE)
         if not (folder / "real-run.md").exists() and not waived:
             problems.append("no real-run.md and no 'No real run:' line in decisions.md")
     again = recurring(folder)

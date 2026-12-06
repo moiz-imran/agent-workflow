@@ -127,8 +127,10 @@ def main():
     if earlier:
         prev_round = earlier[-1][0]
         rows = folder / "outcomes.csv"
-        logged = rows.exists() and any(len(r) > 3 and r[2] == name and r[3] == str(prev_round)
-                                       for r in csv.reader(open(rows)))
+        logged = False
+        if rows.exists():
+            with open(rows) as fh:
+                logged = any(len(r) > 3 and r[2] == name and r[3] == str(prev_round) for r in csv.reader(fh))
         if not logged:
             sys.exit(f"round {prev_round} has no outcomes row; record it first with "
                      f"outcomes.py add --ticket {a.ticket} --round {prev_round} --status ...")

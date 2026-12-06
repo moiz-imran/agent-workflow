@@ -10,7 +10,7 @@ spec.loader.exec_module(stats)
 
 class Stats(unittest.TestCase):
     def test_counts(self):
-        rows = "\n".join([
+        rows = "\n".join([  # noqa: FLY002 - a list keeps one commented row per line
             "2026-01-01,T1,app,1,aaa,1,1,0,0,0,NEEDS_BUILDER,,",
             "2026-01-01,T1,app,1,aaa,1,1,0,0,0,NEEDS_BUILDER,,",   # exact duplicate: dropped
             "2026-01-01,T1,app,1b,aaa,1,1,0,0,0,INCOMPLETE,,",     # same snapshot: findings counted once
