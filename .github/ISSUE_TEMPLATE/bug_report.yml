@@ -1,0 +1,30 @@
+name: Bug report
+description: A script, hook or doc does not do what it says.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you ran, what you expected and what you got. Paste the exact command and output.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. ...
+        2. ...
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: Environment
+      description: OS, Python version, and the agents and host you use (Claude Code, Codex, T3 Code, Orca).
+    validations:
+      required: true
+  - type: markdown
+    attributes:
+      value: Remove client names, ticket text and other private data before you submit.

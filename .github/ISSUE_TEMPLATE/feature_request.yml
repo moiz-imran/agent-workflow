@@ -1,0 +1,18 @@
+name: Feature request
+description: Suggest a change to the workflow, a script or a skill.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What goes wrong or is missing in your ticket work today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed change
+      description: What should change, and in which file or script?
+    validations:
+      required: true
