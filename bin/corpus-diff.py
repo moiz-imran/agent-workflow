@@ -61,9 +61,10 @@ def results(repo, ref, func, corpus, python):
             with tempfile.TemporaryFile() as f:
                 subprocess.run(["git", "-C", str(repo), "archive", ref], stdout=f, check=True)
                 f.seek(0)
-                tarfile.open(fileobj=f).extractall(d, filter="data")
+                with tarfile.open(fileobj=f) as tar:
+                    tar.extractall(d, filter="data")
             cwd = d
-        p = subprocess.run([python, "-c", RUNNER, func, str(Path(corpus).resolve())], cwd=cwd,
+        p = subprocess.run([python, "-c", RUNNER, func, str(Path(corpus).resolve())], check=False, cwd=cwd,
                            capture_output=True, text=True, env={**os.environ, "PYTHONPATH": str(cwd)})
         if p.returncode:
             sys.exit(f"{ref}: {p.stderr.strip()[-2000:]}")
@@ -85,7 +86,7 @@ def main():
     x = ap.parse_args()
     repo = git(x.repo, "rev-parse", "--show-toplevel")
     a_ref = x.a or git(repo, "merge-base", "origin/main", "HEAD")
-    inputs = json.load(open(x.corpus))
+    inputs = json.loads(Path(x.corpus).read_text())
     python = venv_python(repo)
     before = results(repo, a_ref, x.func, x.corpus, python)
     after = results(repo, x.b, x.func, x.corpus, python)

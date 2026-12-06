@@ -17,6 +17,7 @@ Every trial runs in its own folder with its own HOME, Claude config and Codex ho
 """
 import argparse
 import importlib.util
+import itertools
 import json
 import os
 import random
@@ -36,14 +37,14 @@ CASES = EVAL / "cases"
 GATE = EVAL / "v1" / "bin" / "review-gate.py"  # the eval measures the first, two-agent version
 SCHEMA = EVAL / "findings.schema.json"
 sys.path.insert(0, str(EVAL))
-import reader  # noqa: E402  (shared Codex flags and usage parsing)
+import reader  # shared Codex flags and usage parsing
 
 # Anything that could switch billing to an API key or leak a credential into a trial.
-SECRET = re.compile(r"API_KEY|TOKEN|SECRET|PASSWORD|^ANTHROPIC_|^OPENAI_|^AWS_|^GH_|^GITHUB_|^CLAUDE_|^CODEX_", re.I)
+SECRET = re.compile(r"API_KEY|TOKEN|SECRET|PASSWORD|^ANTHROPIC_|^OPENAI_|^AWS_|^GH_|^GITHUB_|^CLAUDE_|^CODEX_", re.IGNORECASE)
 PASS_THROUGH = {"CLAUDE_CODE_OAUTH_TOKEN"}
 ARMS = ("single", "review-only", "workflow")  # review-only: Builder + review loop, no map or decisions log
 TEST_LINE = re.compile(r"^(test\w*) \(([\w.]+)\)(?:\n.*?)? \.\.\. (ok|FAIL|ERROR|skipped.*|expected failure|unexpected success)$",
-                       re.M)
+                       re.MULTILINE)
 
 
 # ---------- staging ----------
@@ -101,7 +102,7 @@ def stage(case, trial_dir):
         git(repo, "add", "-A")
         git(repo, "commit", "-qm", case.get("change_message", "change under review"), env=env)
     if case.get("setup"):  # e.g. a per-trial virtualenv; runs without credentials
-        r = subprocess.run(case["setup"], shell=True, cwd=trial_dir, capture_output=True, text=True,
+        r = subprocess.run(case["setup"], check=False, shell=True, cwd=trial_dir, capture_output=True, text=True,
                            env={**clean_env(trial_dir / "setup-home"), "EVAL_TRIAL": str(trial_dir)})
         if r.returncode:
             raise RuntimeError(f"setup failed for {case['id']}: {r.stderr[-500:]}")
@@ -225,7 +226,7 @@ def review_trial(case, trial_dir, args):
 def valid_findings(data):
     """Check the shape --output-schema promised. Raises ValueError when it's wrong."""
     if not isinstance(data, dict) or not isinstance(data.get("findings"), list):
-        raise ValueError("no findings list")
+        raise ValueError("no findings list")  # noqa: TRY004 - callers catch ValueError for any bad agent output
     for key in ("covered", "not_covered"):
         if not (isinstance(data.get(key), list) and all(isinstance(x, str) for x in data[key])):
             raise ValueError(f"{key} must be a list of paths")
@@ -335,7 +336,7 @@ def sweep_readers(trial_dir):
         kill_group(int(pgid.read_text()), signal.SIGKILL)
 
 
-USAGE_LIMIT = re.compile(r"hit your [\w -]*limit", re.I)  # Claude and Codex both say "You've hit your ... limit"
+USAGE_LIMIT = re.compile(r"hit your [\w -]*limit", re.IGNORECASE)  # Claude and Codex both say "You've hit your ... limit"
 
 
 def hit_usage_limit(*logs):
@@ -391,7 +392,7 @@ def unittest_results(cwd, command, ids=None):
     parametrization of it, PASSED, and "fail" otherwise, including when it never ran.
     """
     try:
-        out = subprocess.run(command, shell=True, cwd=cwd, capture_output=True, text=True, timeout=300,
+        out = subprocess.run(command, check=False, shell=True, cwd=cwd, capture_output=True, text=True, timeout=300,
                              env=clean_env(Path(cwd).parent / f"{Path(cwd).name}-home"), start_new_session=True)
     except subprocess.TimeoutExpired:
         return {}, "timeout"
@@ -451,7 +452,7 @@ def quality(repo, quality_cmd=None):
     def issues(cwd):
         argv = quality_cmd if quality_cmd else \
             ["ruff", "check", "--no-cache", "--exit-zero", "--output-format", "json", "."]
-        r = subprocess.run(argv, shell=bool(quality_cmd), cwd=cwd, capture_output=True, text=True, timeout=600,
+        r = subprocess.run(argv, check=False, shell=bool(quality_cmd), cwd=cwd, capture_output=True, text=True, timeout=600,
                            env=clean_env(repo.parent / "quality-home"))
         data = json.loads(r.stdout)  # empty or broken output raises: never read as "no issues"
         if r.returncode != 0 or not isinstance(data, list):
@@ -487,7 +488,7 @@ def rules(trial_dir, repo, ticket):
     """Did the workflow arm keep its rules? Each check is True, False, or None when it can't tell."""
     scratch = trial_dir / "logs" / "scratch-final" / ticket
     calls = reader_calls(trial_dir)
-    read = lambda p: p.read_text() if p.exists() else ""  # noqa: E731
+    read = lambda p: p.read_text() if p.exists() else ""
     ledgers = sorted(scratch.glob("*-review-ledger.md")) if scratch.exists() else []
 
     # Append-only: each later snapshot of a ledger starts with the earlier one.
@@ -497,7 +498,7 @@ def rules(trial_dir, repo, ticket):
             versions.setdefault(f.name, []).append(f.read_text())
     for f in ledgers:
         versions.setdefault(f.name, []).append(f.read_text())
-    append_only = all(b.startswith(a) for v in versions.values() for a, b in zip(v, v[1:])) if versions else None
+    append_only = all(b.startswith(a) for v in versions.values() for a, b in itertools.pairwise(v)) if versions else None
 
     gate = load_gate(trial_dir)
     origin_url = git(repo, "remote", "get-url", "origin")
@@ -552,7 +553,7 @@ def preflight(args):
             # `claude auth status` passes with a mangled token, so make one tiny real call instead.
             for argv in (["claude", "-p", "Reply with the word ok.", "--model", "haiku", "--max-turns", "1"],
                          ["codex", "login", "status"]):
-                r = subprocess.run(argv, env=env, cwd=tmp, capture_output=True, text=True, timeout=120,
+                r = subprocess.run(argv, check=False, env=env, cwd=tmp, capture_output=True, text=True, timeout=120,
                                    stdin=subprocess.DEVNULL)
                 say(r.returncode == 0, " ".join(argv[:2]) + " in the isolated environment")
             shutil.rmtree(tmp, ignore_errors=True)
@@ -584,7 +585,7 @@ def run(args):
                     try:
                         row = review_trial(case, trial_dir, args) if arm == "review" \
                             else task_trial(case, arm, trial_dir, args)
-                    except Exception as e:  # an infrastructure failure, never an agent result
+                    except Exception as e:  # noqa: BLE001 - an infrastructure failure, never an agent result
                         row = {"status": "harness error", "error": f"{type(e).__name__}: {e}"[:300]}
                     row = {"case": case["id"], "kind": case["kind"], "arm": arm, "trial": trial,
                            "live": args.live, **row}
@@ -632,8 +633,8 @@ def report(args):
     task = [r for r in rows if r["kind"] == "task"]
     if task:
         md += ["## Task: workflow vs single agent", "",
-               "| Case | Arm | Trials ok | Solved | Hidden fail→pass | Broke pass→pass | Minutes | Claude tokens out | "
-               "Codex tokens out | Est. cost $ | New lint issues |",
+               ("| Case | Arm | Trials ok | Solved | Hidden fail→pass | Broke pass→pass | Minutes | Claude tokens out | "
+               "Codex tokens out | Est. cost $ | New lint issues |"),
                "|---|---|---|---|---|---|---|---|---|---|---|"]
         for case in sorted({r["case"] for r in task}):
             for arm in ARMS:
@@ -685,7 +686,7 @@ def change_diff(repo):
 
 
 def parse_verdict(text):
-    m = re.search(r"\{.*\}", text or "", re.S)
+    m = re.search(r"\{.*\}", text or "", re.DOTALL)
     try:
         v = json.loads(m.group(0)) if m else None
     except ValueError:
@@ -760,15 +761,15 @@ def judge(args):
     def count(r, arm, sev):
         return sum(f.get("severity") == sev for f in r.get(arm, []))
     x, y = arms
-    md = ["# Blind A/B judge", "", f"| Case | Trial | Order | {x} blocking / should-fix | "
-          f"{y} blocking / should-fix | Prefers |", "|---|---|---|---|---|---|"]
+    md = ["# Blind A/B judge", "", (f"| Case | Trial | Order | {x} blocking / should-fix | "
+          f"{y} blocking / should-fix | Prefers |"), "|---|---|---|---|---|---|"]
     md += [f"| {r['case']} | {r['trial']} | {r['order']} | {count(r, x, 'blocking')} / "
            f"{count(r, x, 'should_fix')} | {count(r, y, 'blocking')} / "
            f"{count(r, y, 'should_fix')} | {r.get('prefer', r['status'])} |" for r in rows]
     ok = [r for r in rows if "prefer" in r]
-    md += ["", f"Preferred: {y} {sum(r['prefer'] == y for r in ok)}, {x} "
+    md += ["", (f"Preferred: {y} {sum(r['prefer'] == y for r in ok)}, {x} "
            f"{sum(r['prefer'] == x for r in ok)}, tie {sum(r['prefer'] == 'tie' for r in ok)} "
-           f"of {len(ok)} judgements. Defects are the judge's claims: check them before you cite them."]
+           f"of {len(ok)} judgements. Defects are the judge's claims: check them before you cite them.")]
     if not args.live:
         md.insert(1, "\n> Fake judge: these numbers test the harness, not the code.")
     (out / "judge.md").write_text("\n".join(md) + "\n")

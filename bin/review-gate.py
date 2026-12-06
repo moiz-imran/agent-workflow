@@ -24,10 +24,10 @@ wrapper or make target is not seen. The brief lines are trusted: leaving out `Fi
 non-final check.
 """
 import json
-import shutil
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -114,12 +114,12 @@ def commands(command, cwd):
 def gated_operations(command, cwd):
     """Return (cwd, skip_reason) for each push or PR creation in a shell command."""
     found = []
-    for cwd, argv, env in commands(command, cwd):
+    for where, argv, env in commands(command, cwd):
         skip = env.get("REVIEW_GATE_SKIP", "")
         if argv[0] == "gh" and argv[1:3] == ["pr", "create"]:
-            found.append((cwd, skip))
+            found.append((where, skip))
         elif argv[0] == "git":
-            at, here = 1, cwd
+            at, here = 1, where
             while at < len(argv) and argv[at].startswith("-"):
                 if argv[at] == "-C" and at + 1 < len(argv):
                     here = os.path.join(here, os.path.expanduser(argv[at + 1]))
@@ -142,7 +142,7 @@ BROAD = {".", "tests", "tests/unit", "tests/integration", "test", "src"}
 def pytest_runs(command, cwd):
     """Return (cwd, skip_reason, targets) for each pytest call that names no test file."""
     found = []
-    for cwd, argv, env in commands(command, cwd):
+    for where, argv, env in commands(command, cwd):
         if argv[0] in ("uv", "poetry", "pipenv") and argv[1:2] == ["run"]:
             argv = argv[2:]
         if argv and os.path.basename(argv[0]) in ("pytest", "py.test"):
@@ -164,7 +164,7 @@ def pytest_runs(command, cwd):
         specific = [t for t in targets if t.endswith(".py") or "::" in t.split("/")[-1] or ".py::" in t
                     or (not os.path.isabs(t) and os.path.normpath(t) not in BROAD)]  # absolute: pytest_problem
         if not specific:
-            found.append((cwd, env.get("PYTEST_GATE_SKIP", ""), targets))
+            found.append((where, env.get("PYTEST_GATE_SKIP", ""), targets))
     return found
 
 
@@ -174,7 +174,7 @@ def weak_reason(skip, var):
     if len(re.findall(r"[A-Za-z]{2,}", skip)) < 3:
         return (f"Gate: {var}={skip!r} doesn't say why. Use the user's reason in a few words, "
                 f'e.g. {var}="user approved: docs-only change after CLEAN round 4".')
-    if re.search(r"standing rule", skip, re.I) and not re.search(r"\d{4}-\d\d-\d\d|\bD\d+\b", skip):
+    if re.search(r"standing rule", skip, re.IGNORECASE) and not re.search(r"\d{4}-\d\d-\d\d|\bD\d+\b", skip):
         return f"Gate: {var} cites a standing rule; name where it was approved (a date or the decisions.md D-number)."
     return None
 
@@ -239,7 +239,7 @@ def dispatch_problem(text):
     """Reason to block a review brief that `ticket.py ready` rejects, or None."""
     if not any(s in text for s in REVIEW_SKILLS):
         return None
-    line = lambda key: re.findall(rf"^\s*{key}:\s*(.+?)\s*$", text, re.M | re.I)
+    line = lambda key: re.findall(rf"^\s*{key}:\s*(.+?)\s*$", text, re.MULTILINE | re.IGNORECASE)
     if skip := line("Gate skip"):
         if weak := weak_reason(skip[0], "Gate skip"):
             return weak
@@ -256,7 +256,7 @@ def dispatch_problem(text):
     for c in checkouts:
         p = subprocess.run([sys.executable, "-I", str(HERE / "ticket.py"), "ready", "--ticket", tickets[0],
                             "--repo", os.path.expanduser(c)] + (["--final"] if final else []),
-                           capture_output=True, text=True, timeout=50)
+                           check=False, capture_output=True, text=True, timeout=50)
         if p.returncode:
             out.append(f"{c}:\n{(p.stdout + p.stderr).strip()}")
     if not out:
@@ -306,7 +306,7 @@ def archive():
             if who != "unsorted":  # filed as unsorted before its first round recorded the origin
                 shutil.rmtree(clients / "unsorted" / "tickets" / folder.name, ignore_errors=True)
             dest.mkdir(parents=True, exist_ok=True)
-            subprocess.run(["rsync", "-a", "--max-size=5m", f"{folder}/", f"{dest}/"], capture_output=True)
+            subprocess.run(["rsync", "-a", "--max-size=5m", f"{folder}/", f"{dest}/"], check=False, capture_output=True)
     for client in sorted(clients.glob("*/")) if clients.exists() else []:
         rows = "".join(f.read_text() for f in sorted(client.glob("tickets/*/outcomes.csv")))
         (client / "outcomes.csv").write_text(HEADER + rows)
@@ -314,7 +314,7 @@ def archive():
     (ROOT / "outcomes.csv").write_text(HEADER + rows)
 
 
-ROUND = re.compile(r"^## Round\b.*$", re.M | re.I)
+ROUND = re.compile(r"^## Round\b.*$", re.MULTILINE | re.IGNORECASE)
 
 
 def ledger_problem(text, tree):
@@ -323,9 +323,9 @@ def ledger_problem(text, tree):
     if not heads:
         return "the ledger has no rounds"
     for h in heads:
-        if not re.search(r"\b(full|delta)\b", h, re.I):
+        if not re.search(r"\b(full|delta)\b", h, re.IGNORECASE):
             return f"round heading is not labelled full or delta: {h}"
-    if not re.search(r"\bfull\b", heads[-1], re.I):
+    if not re.search(r"\bfull\b", heads[-1], re.IGNORECASE):
         return f"the last round must be a full review: {heads[-1]}"
     last = text[text.rindex(heads[-1]):]
     if tree[:12] not in last:
@@ -334,7 +334,7 @@ def ledger_problem(text, tree):
 
 
 POLISH_CAP = 80  # ponytail: changed lines a post-CLEAN Minor/Nit polish may hold; raise it if real polishes hit it
-POLISH = re.compile(r"^Polish: ([0-9a-f]{40}) -> ([0-9a-f]{40})\s*$", re.M)
+POLISH = re.compile(r"^Polish: ([0-9a-f]{40}) -> ([0-9a-f]{40})\s*$", re.MULTILINE)
 
 
 def polish_problem(cwd, text, tree, origin, checks):

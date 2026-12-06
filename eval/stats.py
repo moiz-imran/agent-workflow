@@ -53,7 +53,7 @@ def summarize(rows):
         old = per_snapshot.get(key, (0, 0))
         per_snapshot[key] = (max(old[0], b), max(old[1], s))
     changes = {(r["ticket"], r["repo"]) for r in internal}
-    status = lambda r: r["status"].strip().lower()  # noqa: E731
+    status = lambda r: r["status"].strip().lower()
     reached_clean = {(r["ticket"], r["repo"]) for r in internal if status(r) in CLEAN}
     human_bugs = [num(r["human_bugs_found"]) for r in human]
     human_changes = [num(r["human_changes_requested"]) for r in human]
@@ -82,7 +82,7 @@ def summarize(rows):
 def markdown(s):
     caught = s["blocking"] + s["should_fix"]
     total = caught + s["human_bugs"]
-    pct = lambda a, b: f"{100 * a / b:.0f}%" if b else "–"  # noqa: E731
+    pct = lambda a, b: f"{100 * a / b:.0f}%" if b else "–"
     lines = [
         "# Workflow history", "",
         f"{s['tickets']} tickets, {s['changes']} reviewed changes, {s['dates'][0]} to {s['dates'][1]}." if s["dates"]
@@ -100,12 +100,12 @@ def markdown(s):
         f"| Human reviews logged | {s['human_reviews']} on {s['human_prs']} PRs |",
         f"| Changes humans requested | {s['human_changes']} |",
         f"| Bugs humans found | {s['human_bugs']} |",
-        f"| Human reviews that found no bug | {s['human_reviews_no_bugs']} of "
-        f"{s['human_reviews'] - s['human_reviews_unknown']} |",
+        (f"| Human reviews that found no bug | {s['human_reviews_no_bugs']} of "
+        f"{s['human_reviews'] - s['human_reviews_unknown']} |"),
         f"| Required bugs caught before a human saw the code | {caught} of {total} ({pct(caught, total)}) |",
         "",
-        "Findings are counted once per reviewed snapshot. \"Caught before a human\" counts internal Blocking and "
-        "Should-fix findings, which are not all bugs, against bugs humans found later; read it as a rough split.",
+        ("Findings are counted once per reviewed snapshot. \"Caught before a human\" counts internal Blocking and "
+        "Should-fix findings, which are not all bugs, against bugs humans found later; read it as a rough split."),
     ]
     return "\n".join(lines)
 

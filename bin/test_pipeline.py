@@ -10,8 +10,8 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import pipeline as P  # noqa: E402
-import ticket as T  # noqa: E402
+import pipeline as P
+import ticket as T
 
 
 def main():

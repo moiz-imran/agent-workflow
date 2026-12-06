@@ -35,7 +35,7 @@ def use_repo_python(paths):
         for root in (common[0], os.path.dirname(common[1])):
             py = os.path.join(root, ".venv", "bin", "python")
             if os.path.exists(py):
-                ver = sp.run([py, "-c", "import sys;print(sys.version_info[:2])"], capture_output=True, text=True).stdout.strip()
+                ver = sp.run([py, "-c", "import sys;print(sys.version_info[:2])"], check=False, capture_output=True, text=True).stdout.strip()
                 if ver != str(sys.version_info[:2]):
                     os.environ["AGENT_TOOLS_REEXEC"] = "1"
                     os.execv(py, [py, "-I", *sys.argv])
@@ -77,7 +77,8 @@ def status_codes(fn):
 
 
 def analyse(path):
-    tree = ast.parse(open(path, encoding="utf-8").read())
+    with open(path, encoding="utf-8") as fh:
+        tree = ast.parse(fh.read())
     rows = []
     for fn in ast.walk(tree):
         if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):

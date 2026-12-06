@@ -39,20 +39,21 @@ FIELDS = ("sessions", "fresh", "cache_write", "cache_read", "output", "reasoning
 def codex_sessions(since, want):
     for f in (f for root in CODEX for f in root.rglob("rollout-*.jsonl")):
         cwd, last, first = None, None, None
-        for line in open(f, errors="ignore"):
-            if '"session_meta"' not in line and '"token_count"' not in line:
-                continue  # ponytail: substring prefilter; rollouts run to megabytes
-            try:
-                d = json.loads(line)
-            except ValueError:
-                continue
-            p = d.get("payload") or {}
-            if d.get("type") == "session_meta" and cwd is None:
-                cwd, first = p.get("cwd"), d.get("timestamp", "")
-                if not want(cwd or ""):
-                    break  # other ticket: skip the rest of a large file
-            elif p.get("type") == "token_count" and (p.get("info") or {}).get("total_token_usage"):
-                last = p["info"]["total_token_usage"]
+        with open(f, errors="ignore") as fh:
+            for line in fh:
+                if '"session_meta"' not in line and '"token_count"' not in line:
+                    continue  # ponytail: substring prefilter; rollouts run to megabytes
+                try:
+                    d = json.loads(line)
+                except ValueError:
+                    continue
+                p = d.get("payload") or {}
+                if d.get("type") == "session_meta" and cwd is None:
+                    cwd, first = p.get("cwd"), d.get("timestamp", "")
+                    if not want(cwd or ""):
+                        break  # other ticket: skip the rest of a large file
+                elif p.get("type") == "token_count" and (p.get("info") or {}).get("total_token_usage"):
+                    last = p["info"]["total_token_usage"]
         if cwd and last and first[:10] >= since and want(cwd):
             cached = last.get("cached_input_tokens", 0)
             yield cwd, first[:10], {"fresh": last.get("input_tokens", 0) - cached, "cache_read": cached,
@@ -83,24 +84,25 @@ def claude_sessions(since, want):
         if not want(f.relative_to(CLAUDE).parts[0]):  # the project folder name encodes the cwd
             continue
         cwd, day, seen, t = None, "", set(), defaultdict(int)
-        for line in open(f, errors="ignore"):
-            if '"usage"' not in line:
-                continue
-            try:
-                d = json.loads(line)
-            except ValueError:
-                continue
-            m = d.get("message") or {}
-            u, key = m.get("usage"), (m.get("id"), d.get("requestId"))
-            if d.get("type") != "assistant" or not u or key in seen:
-                continue
-            seen.add(key)
-            cwd, day = cwd or d.get("cwd"), day or d.get("timestamp", "")[:10]
-            t["fresh"] += u.get("input_tokens", 0)
-            t["cache_write"] += u.get("cache_creation_input_tokens", 0)
-            t["cache_read"] += u.get("cache_read_input_tokens", 0)
-            t["output"] += u.get("output_tokens", 0)
-            t["reasoning"] += (u.get("output_tokens_details") or {}).get("thinking_tokens", 0)
+        with open(f, errors="ignore") as fh:
+            for line in fh:
+                if '"usage"' not in line:
+                    continue
+                try:
+                    d = json.loads(line)
+                except ValueError:
+                    continue
+                m = d.get("message") or {}
+                u, key = m.get("usage"), (m.get("id"), d.get("requestId"))
+                if d.get("type") != "assistant" or not u or key in seen:
+                    continue
+                seen.add(key)
+                cwd, day = cwd or d.get("cwd"), day or d.get("timestamp", "")[:10]
+                t["fresh"] += u.get("input_tokens", 0)
+                t["cache_write"] += u.get("cache_creation_input_tokens", 0)
+                t["cache_read"] += u.get("cache_read_input_tokens", 0)
+                t["output"] += u.get("output_tokens", 0)
+                t["reasoning"] += (u.get("output_tokens_details") or {}).get("thinking_tokens", 0)
         if cwd and t and day >= since and want(cwd):
             yield cwd, day, t
 
@@ -108,8 +110,8 @@ def claude_sessions(since, want):
 def ticket_outcomes(ticket):
     if not OUTCOMES.exists():
         return ""
-    rows = [r for r in csv.DictReader(open(OUTCOMES)) if r["ticket"].lower() == ticket.lower()
-            and r["round"].isdigit()]
+    with open(OUTCOMES) as f:
+        rows = [r for r in csv.DictReader(f) if r["ticket"].lower() == ticket.lower() and r["round"].isdigit()]
     if not rows:
         return "outcomes.csv: no review rounds"
     n = lambda k: sum(int(r[k] or 0) for r in rows)
@@ -146,7 +148,10 @@ def main():
 
     if a.save:
         out, cols = Path(a.out), ["ticket", "checkout", "provider", "first_day", *FIELDS]
-        kept = {(r["ticket"], r["checkout"], r["provider"]): r for r in csv.DictReader(open(out))} if out.exists() else {}
+        kept = {}
+        if out.exists():
+            with open(out) as f:
+                kept = {(r["ticket"], r["checkout"], r["provider"]): r for r in csv.DictReader(f)}
         for (cwd, prov), r in rows.items():
             new = {"ticket": a.ticket.upper(), "checkout": cwd, "provider": prov, "first_day": min(days[cwd]), **r}
             old = kept.get((new["ticket"], cwd, prov))

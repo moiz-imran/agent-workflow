@@ -35,12 +35,16 @@ There is no install or build step. The Python code uses only the standard librar
 | Self-check `checks.py`, `round.py`, `outcomes.py`, `corpus-diff.py`, `raises.py`, `ticket.py` and the hooks | `python3 -I bin/test_tools.py` (prints `ok`) |
 | Self-check `fieldrefs.py` | `python3 -I bin/test_fieldrefs.py` (prints `ok`) |
 | Self-check the gate hook | `python3 -I bin/review-gate.py test` (prints `ok`) |
+| Self-check `pipeline.py` | `python3 -I bin/test_pipeline.py` (prints `ok`) |
+| Self-check `probe.py` | `python3 -I bin/probe.py test` (prints `probe.py: ok`) |
+| Self-check the Orca `due.py` adapter | `python3 -I adapters/orca/due.py test` (prints `ok`) |
+| Lint (ruff 0.17.6, rules in `ruff.toml`) | `ruff check .` (prints `All checks passed!`) |
 | Eval harness tests (offline, fake agents, about 40 s) | `python3 -B -m unittest discover -s eval/tests` |
 | Eval preflight (offline) | `python3 -B eval/run.py preflight` |
 
 Live eval commands (`preflight --live`, `run --live`, `judge --live`) need Claude Code and Codex sign-in and spend subscription usage. Do not run them unless the owner asks. See `eval/README.md`.
 
-There is no lint, type check or formatter configuration in this repo. `ruff check` reports existing issues in `bin/test_*.py`, so it is not a required check.
+Install the linter with `pip install ruff==0.17.6`. The version must match `required-version` in `ruff.toml`. There is no type check or formatter configuration. CI (`.github/workflows/ci.yml`) runs the lint and every offline command above.
 
 ## Conventions
 
@@ -70,9 +74,10 @@ Run these from the repository root. Each must succeed:
 1. `python3 -I bin/test_tools.py` prints `ok`.
 2. `python3 -I bin/test_fieldrefs.py` prints `ok`.
 3. `python3 -I bin/review-gate.py test` prints `ok`.
-4. If you changed `eval/`: `python3 -B -m unittest discover -s eval/tests` ends with `OK`, and `python3 -B eval/run.py preflight` exits 0.
-5. If you changed a doc: check that every path and command it names exists in this checkout.
-6. `git status --short` shows only the files you meant to change.
+4. `ruff check .` passes.
+5. If you changed `eval/`: `python3 -B -m unittest discover -s eval/tests` ends with `OK`, and `python3 -B eval/run.py preflight` exits 0.
+6. If you changed a doc: check that every path and command it names exists in this checkout.
+7. `git status --short` shows only the files you meant to change.
 
 ## More docs
 
