@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -21,6 +22,24 @@ def options():
                               codex_model=None, claude_model='fake', claude_effort='medium',
                               max_turns=10, minutes=1, quality_cmd=None, window=3, require_map=False)
 
+
+
+def gone(pid, wait=5.0):
+    """True once pid has exited. On Linux a killed orphan can stay a zombie until its new parent reaps it."""
+    deadline = time.monotonic() + wait
+    while True:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        try:
+            if Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] == "Z":
+                return True
+        except (OSError, IndexError):
+            pass
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(0.05)
 
 class EvalTests(unittest.TestCase):
     def setUp(self):
@@ -200,8 +219,7 @@ class EvalTests(unittest.TestCase):
                          self.root / 'out', self.root / 'err')
         pid = int(pidfile.read_text())
         try:
-            with self.assertRaises(ProcessLookupError):
-                os.kill(pid, 0)
+            self.assertTrue(gone(pid), f"descendant {pid} still runs")
         finally:
             try:
                 os.kill(pid, 9)
