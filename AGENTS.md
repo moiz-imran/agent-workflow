@@ -1,0 +1,83 @@
+# AGENTS.md: working on the agent-workflow repo itself
+
+This file is for agents that change this repository. It is not part of the workflow that users install. The installable instruction files are `templates/AGENTS.md` and `templates/CLAUDE.md`.
+
+## What this is
+
+A published playbook for ticket work across Claude and Codex: an orchestrator, Claude builders, fresh Codex reviewers, and scripts that act as gates. Other people copy it. It holds Markdown docs, agent skills, templates, standard-library Python scripts, an evaluation harness and two static web pages.
+
+## Layout
+
+| Path | What it is |
+|---|---|
+| `README.md` | Public overview, setup steps and the gate limits. |
+| `ticket-workflow.md` | The playbook: roles, scratch files, review cycle, repairs, shipping. |
+| `templates/` | Files users copy into their own setup: `CLAUDE.md`, `AGENTS.md`, hook snippets, scratch-file templates. |
+| `skills/` | Installable skills: `review-loop`, `be-review`, `fe-review`, `review-rubric`. |
+| `standards/` | Baseline backend and frontend standards used by the review skills. |
+| `clients/example/review.md` | Example client add-on. Real client folders are git-ignored. |
+| `bin/` | The scripts (`review-gate.py`, `checks.py`, `round.py`, `ticket.py`, `outcomes.py`, `fieldrefs.py`, `raises.py`, `corpus-diff.py`) and their config (`gates.toml`, `checks.toml`). |
+| `bin/test_tools.py`, `bin/test_fieldrefs.py` | Self-check scripts for `bin/`. |
+| `docs/` | `scratch-files.md` (scratch file formats) and `hosts.md` (Claude Code, T3 Code, Orca). |
+| `examples/document-followers/` | One ticket worked end to end, from the first version. |
+| `eval/` | Evaluation harness (`run.py`, `reader.py`, `stats.py`, `fake_agent.py`), its tests in `eval/tests/`, and its cases in `eval/cases/`. |
+| `eval/v1/` | The first version's gate, skills and `CLAUDE.md`, pinned so eval results stay comparable. |
+| `eval/cases/*/repo/`, `change/`, `fake/`, `hidden/` | Fixture code for eval cases. Review cases contain planted bugs on purpose. |
+| `deck/` | Static talk slides (`index.html`, `app.js`, `style.css`), served by GitHub Pages. |
+| `stack/` | Static diagram page and `stack.gif`, served by GitHub Pages. |
+
+## Commands
+
+There is no install or build step. The Python code uses only the standard library and needs Python 3.11 or newer (`tomllib`). Run every command from the repository root.
+
+| Purpose | Command |
+|---|---|
+| Self-check `checks.py`, `round.py`, `outcomes.py`, `corpus-diff.py`, `raises.py`, `ticket.py` and the hooks | `python3 -I bin/test_tools.py` (prints `ok`) |
+| Self-check `fieldrefs.py` | `python3 -I bin/test_fieldrefs.py` (prints `ok`) |
+| Self-check the gate hook | `python3 -I bin/review-gate.py test` (prints `ok`) |
+| Eval harness tests (offline, fake agents, about 40 s) | `python3 -B -m unittest discover -s eval/tests` |
+| Eval preflight (offline) | `python3 -B eval/run.py preflight` |
+
+Live eval commands (`preflight --live`, `run --live`, `judge --live`) need Claude Code and Codex sign-in and spend subscription usage. Do not run them unless the owner asks. See `eval/README.md`.
+
+There is no lint, type check or formatter configuration in this repo. `ruff check` reports existing issues in `bin/test_*.py`, so it is not a required check.
+
+## Conventions
+
+- Python scripts are single files in `bin/` with a `#!/usr/bin/env python3` line and a module docstring that shows usage. They take subcommands through `argparse` or `sys.argv`.
+- Standard library only. Do not add third-party dependencies or a requirements file.
+- Scripts are run as `python3 -I <script>`. Eval scripts are run as `python3 -B`.
+- Tests for `bin/` are plain scripts with `assert` that print `ok`. `review-gate.py` keeps its own checks under its `test` subcommand. Eval tests use `unittest` in `eval/tests/`.
+- A comment that starts with `ponytail:` records a known limit of a shortcut.
+- Docs are plain technical English Markdown. Tables for maps, numbered lists for steps.
+- Commit messages use Conventional Commits with an optional scope, for example `feat(eval): ...`, `fix: ...`, `docs: ...`. The body explains why in short lines or bullets.
+
+## Rules
+
+- `templates/`, `skills/`, `standards/`, `ticket-workflow.md` and `docs/` are the product. Change them only when the task is about the workflow itself. Do not confuse `templates/AGENTS.md` or `templates/CLAUDE.md` with this file.
+- Do not edit `eval/v1/`. It is pinned for comparable results.
+- Do not "fix" the code under `eval/cases/`. The bugs there are planted, and `gold.json`, `fake/` and `hidden/` depend on them.
+- Do not change the `?v=` cache-busting numbers in `deck/index.html` unless you change `deck/app.js` or `deck/style.css`.
+- Keep private data out. Never commit ticket folders, evidence archives, `outcomes.csv`, real client names or anything the `.gitignore` excludes.
+- Keep `bin/gates.toml` and `bin/checks.toml` as generic examples (`your-org`, `billing-service`). Do not put real repos or origins in them.
+- Some scripts read or write `~/agent-workflow` (`review-gate.py` `ROOT`, `outcomes.py` `COMBINED`). That path may point to a different checkout. Do not run `review-gate.py archive` or `outcomes.py` against it unless the owner asks.
+- The owner commits, pushes and publishes. Do not push, open PRs or change GitHub Pages unless asked.
+
+## Verify a change
+
+Run these from the repository root. Each must succeed:
+
+1. `python3 -I bin/test_tools.py` prints `ok`.
+2. `python3 -I bin/test_fieldrefs.py` prints `ok`.
+3. `python3 -I bin/review-gate.py test` prints `ok`.
+4. If you changed `eval/`: `python3 -B -m unittest discover -s eval/tests` ends with `OK`, and `python3 -B eval/run.py preflight` exits 0.
+5. If you changed a doc: check that every path and command it names exists in this checkout.
+6. `git status --short` shows only the files you meant to change.
+
+## More docs
+
+- `README.md`: overview, setup and gate limits.
+- `ticket-workflow.md`: the playbook.
+- `docs/scratch-files.md`, `docs/hosts.md`.
+- `eval/README.md`: how to run and read the evaluation.
+- `examples/document-followers/README.md`: a worked ticket.

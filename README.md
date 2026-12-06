@@ -58,6 +58,8 @@ Use it when the work is big enough to justify the handoffs: real decisions, seve
 | `raises.py` | Drafts the outcomes an external-service call can return, for the decision that says how each is handled. |
 | `corpus-diff.py` | Runs a parser or matcher over a fixed set of real inputs before and after a repair, so silent behaviour changes show up. |
 
+Agents that change this repo should read [`AGENTS.md`](AGENTS.md). It is not one of the templates you install.
+
 ## Set it up
 
 You need [Claude Code](https://code.claude.com/docs/en/setup), the [Codex CLI](https://github.com/openai/codex) signed in, Git, and Python 3.11 or newer. macOS and Linux are tested; on Windows, use WSL.
