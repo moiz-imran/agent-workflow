@@ -88,7 +88,7 @@ If the diff crosses into another repo (request/response types, endpoint paths, q
 
 ## Gather findings
 
-**A reviewer worker gathers the findings in every mode, unless the user says otherwise in this request.** Start it as the `reviewer` role in `~/agent-workflow/bin/roles.toml`, through your host's route (`docs/hosts.md` in the agent-workflow repo). If you are already that worker, do it here. One self-contained read-only brief: repo, PR number or working-tree target, head and base SHAs, current GitHub user and author, CI result, mode, prior-round context, the add-on path and any `Checkout:`/`Related:` lines. The gatherer never writes to GitHub. If the reviewer's agent is unavailable or the delegation fails, stop and tell the user.
+**A reviewer worker gathers the findings in every mode, unless the user says otherwise in this request.** Start it as the `reviewer` role in `~/agent-workflow/bin/roles.toml`, through your host's route (`~/agent-workflow/delegation.md` gives it). If you are already that worker, do it here. One self-contained read-only brief: repo, PR number or working-tree target, head and base SHAs, current GitHub user and author, CI result, mode, prior-round context, the add-on path and any `Checkout:`/`Related:` lines. The gatherer never writes to GitHub. If the reviewer's agent is unavailable or the delegation fails, stop and tell the user.
 
 The gatherer runs all three angles and returns one combined finding set:
 
@@ -116,6 +116,8 @@ One severity-ranked list under **Quality**, **Standards** and **Simplicity**, wi
 - **major WARN:** likely wrong behaviour on a realistic path, data loss, broken accessibility, a security or performance regression, or a standards break that causes one of those.
 - **minor WARN:** works today but fragile, unclear or off-standard.
 - Standards and simplicity findings are WARNs, minor unless they meet the major bar. Nits never count; the add-on may name more nit rules.
+
+**Realistic-path bar:** Every **CRITICAL** and **major WARN** finding must have a trigger from real data, a published contract, or a normal user action. Do not raise a finding for synthetic inputs that no real backend or user can send. Do not raise a finding for a narrow race condition or a mid-write crash without a written requirement. If you cannot confirm whether a real source emits a shape, ask a **Question**. If tests already cover working code, report extra mutation-test variants as **Nit** at most. In `--internal` mode, do not raise speculative findings.
 
 Applied in order:
 

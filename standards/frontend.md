@@ -4,6 +4,8 @@ Framework-agnostic rules for every frontend repo. A repo's own standards (named 
 
 Severity: a rule marked **(major)** is a major WARN when broken on a realistic path. Everything else is a minor WARN unless the break meets the major bar on its own (wrong behaviour, data loss, broken accessibility, security or performance regression).
 
+Realistic path: real data, a published contract, or a normal user action can trigger the failure. Do not raise a finding for synthetic inputs that no real backend or user can send. Do not raise a finding for a narrow race condition or a mid-write crash without a written requirement. If you cannot confirm whether a real source emits a shape, ask a Question.
+
 ## 1. Server data
 
 - Data from an API has one owner: the repo's data-fetching/cache layer. Components read from it. **(major)** when the change copies server data into separate client state that can drift from it.
@@ -74,6 +76,7 @@ Severity: a rule marked **(major)** is a major WARN when broken on a realistic p
 
 - Tests assert what the user sees and what the network receives, not internal calls or internal state.
 - New logic (a branch, a mapping, a validation rule) has a test; library internals, routing and styling don't need one.
+- If tests already cover working code, report extra mutation-test variants as Nit at most.
 
 ## 12. Text and size
 
