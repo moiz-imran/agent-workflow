@@ -14,6 +14,8 @@ This file names roles, never models. `~/agent-workflow/bin/roles.toml` says whic
 - **Cross-repo tickets:** one builder per repo, started in that repo's own checkout. Its brief has one `Checkout:` line. The other repos are `Related:`, read but never edited. Record the contract between the repos in `decisions.md` before the first builder starts. Do one repo at a time. Start with the repo whose contract the others consume (backend before frontend). That repo goes through its build and review rounds to CLEAN before the next repo's builder starts. The next builder builds against the CLEAN code. If it finds the contract wrong, it stops with `NEEDS_DECISION`. `pipeline.py` does this in `--repo` order.
 - On a ticket, the orchestrator never edits product code, however small the finding. Send it to the phase's builder. This overrides any general guidance to fix small findings yourself, including CLAUDE.md's "do small tasks directly" and the host's built-in instructions.
 - A builder never makes a product decision, cuts scope or asks the user anything. It stops and returns the question as a `NEEDS_DECISION` item.
+  - Before writing code, the builder lists every user-visible wording, label, layout or data binding that the ticket, `map.md` and `decisions.md` don't state. If the list is not empty, it stops with `NEEDS_DECISION`.
+- A builder keeps what a shared helper returns to its existing callers. When the change needs new behaviour, it adds new code next to the helper.
 - Code never cites workflow IDs (`D12`, `F47`, round numbers, scratch files) in comments, docstrings or test names. It states the reason in plain words. Reviewers flag any such reference as Should-fix.
 - **Controller:** a fresh child for each review round, started like a builder. It runs the review loop: it starts the reviewers, keeps the ledger and records the result, and never edits the checkout, reviews the code itself or withdraws a finding.
 - **Reviewer:** fresh and read-only, started by the controller.
@@ -32,8 +34,9 @@ One scratch directory per ticket, outside every repo: `/tmp/<ticket>/`. Never co
 
 - **`map.md`**: the read-only investigation handoff from the investigator.
   - Skip it for a small ticket: one repo, the orchestrator can name the files to change and the check commands from the ticket and a quick read, and there is no open question. Put base, scope and checks straight into the briefs instead.
-  - Otherwise it holds: pinned base SHAs; `path:line` evidence; current behaviour; every writer and reader of any stored data the ticket changes (`path:line` each); options with a recommendation; exact check commands. It ends with the `NEEDS_DECISION` list.
-  - The writers and readers list starts from `python3 -I ~/agent-workflow/bin/fieldrefs.py --field <camelName> --field <snake_name> <repo> [<repo> …]`, run for each stored field the ticket changes (both the camelCase and snake_case spellings) across every affected repo. The investigation brief asks for it. Its checklist goes into map.md, and every row is marked writer, reader or not relevant, with a reason; a row listed as "too common" is checked by hand.
+  - Otherwise it holds: pinned base SHAs; `path:line` evidence; current behaviour; a summary of the writers and readers of any stored data the ticket changes; options with a recommendation; exact check commands. It ends with the `NEEDS_DECISION` list. That list includes every user-visible wording, label, layout or data binding that the ticket does not state.
+  - `map.md` stays under 15 KB: every builder turn re-reads it.
+  - **`map-fieldrefs.md`** holds the full writers and readers list (`path:line` each). It starts from `python3 -I ~/agent-workflow/bin/fieldrefs.py --field <camelName> --field <snake_name> <repo> [<repo> …]`, run for each stored field the ticket changes (both the camelCase and snake_case spellings) across every affected repo. The investigation brief asks for it. Every row is marked writer, reader or not relevant, with a reason. A row listed as "too common" is checked by hand. Builders grep this file and don't read it whole.
 - **`decisions.md`**: the orchestrator's binding decisions, `D1`, `D2`…, one per `NEEDS_DECISION` item. Review findings keep `F` numbers; briefs cite decisions by number.
   - Scope cuts and known bugs left for a follow-up need `Approved by user <date>` (see CLAUDE.md). Where the host has decision gates (`docs/hosts.md`), ask through one, so the blocked task waits visibly until the user answers.
   - A decision that rests on something the user said is checked against the code first. If the code disagrees, show the user the evidence before recording it.
@@ -51,28 +54,34 @@ One scratch directory per ticket, outside every repo: `/tmp/<ticket>/`. Never co
 
 Skip this section for a small ticket without a `map.md`.
 
-1. Every row of the fieldrefs checklist in `map.md` is marked. `grep -c -- '- \[ \]' /tmp/<ticket>/map.md` prints 0.
+1. Every row of the fieldrefs checklist is marked. `cat /tmp/<ticket>/map*.md | grep -c -- '- \[ \]'` prints 0.
 2. Plan review: a fresh subagent of the orchestrator's own host (in Claude Code, the `Agent` tool, `general-purpose`, not a fork) reviews `map.md`, `decisions.md` and the ticket. It may read the code but doesn't edit anything. It reports:
    - writers, readers, inserts and copies of each changed record that the lists miss;
    - failure modes with no planned handling;
    - for every new mechanism a decision adds (a field, counter, cache, lock, script), each path that creates, copies or writes the records it touches, and what happens to it there;
-   - places where code could meet the written decisions and still break the ticket's intent.
-3. Save the report as `/tmp/<ticket>/plan-review.md`. Update `map.md` and `decisions.md` from it, then start coding.
+   - places where code could meet the written decisions and still break the ticket's intent;
+   - user-visible wording, labels, layout or data bindings that the ticket and `decisions.md` leave open.
+3. Save the report as `/tmp/<ticket>/plan-review.md`. Update `map.md` and `decisions.md` from it. Ask the user every open question in it before the builder starts, then start coding.
 
 Run step 2 again before coding any decision that adds a new mechanism mid-ticket.
 
 ## After implementing
 
+- Before the first review round, the builder writes `/tmp/<ticket>/<repo>-failure-modes.md`. It lists each new input, write path and event the change adds. For each one it says how the code handles malformed input, a partial failure and a replay or duplicate, and names the test for it. It uses the client add-on's standards and rubric (the reviewer's rules) as the checklist. `ticket.py ready` refuses a round without this file.
 - Before every review round, including after a repair, run `python3 -I ~/agent-workflow/bin/checks.py run --repo <checkout> --ticket <ticket> --base <base>` and fix every `NEW` failure first. It runs lint, mypy and the unit tests that touch the change. Never run the full unit suite locally: CI runs it after the push. Then save the round (it refuses without a passing receipt for the current code) with `python3 -I ~/agent-workflow/bin/round.py save --ticket <ticket> --round <n> --repo <checkout> --base <base>` (`<n>` is one more than the last round `ticket.py status` shows) and run `python3 -I ~/agent-workflow/bin/ticket.py ready --ticket <ticket> --repo <checkout>`, with `--final` before the final review. Send the review only on `READY`. A hook runs the same check on every brief that names `review-loop` and blocks it unless `ticket.py ready` passes, so a review brief carries `Ticket: <ticket>`, one `Checkout: <absolute path>` line per repo and, for the final review, `Final: yes`. For each repo in the add-on's related repos that the ticket reads but doesn't change, the brief also carries `Related: <absolute path>`. The same hook blocks full pytest runs in gated repos.
 - Delegate `$review-loop` with base, scope and ledger. Default to internal working-tree review (committed, staged, unstaged and relevant untracked changes). The reviewers own review and tests under the rubrics the client add-on names. The controller never edits the checkout: it returns required findings as `FINDINGS`, and the phase's builder repairs them (Repairs, below). Nothing is published between local repairs. Minor and Nit findings left by a `CLEAN` round don't go back to the builder. The final reviewer fixes them in a polish, and the `CLEAN` receipt carries over (review-loop step 7). Don't reopen a `CLEAN` round for them.
 - `INCOMPLETE` and `NEEDS_DECISION` are unfinished: resolve the concrete dependency before continuing. Don't automatically restart an unchanged failed or budget-exhausted cycle.
-- When a finding comes back after two repairs (`ticket.py` warns), or two rounds in a row have findings in the same area, stop repairing it. Find the assumption or requirement nobody has stated that those findings depend on, and ask the user.
+- Stop repairing when the same area keeps failing. `ticket.py` warns and `pipeline.py next` prints `STOP` when either is true:
+  - a finding ID comes back in 3 rounds;
+  - one file is cited by Blocking or Should-fix findings in two rounds in a row. Reviewers renumber a repeat each round, so this test uses the file.
+
+  Find the assumption or requirement nobody has stated that those findings depend on, and ask the user to choose: redesign the area, put the file back to base and add new code beside it, or narrow the scope. Record the answer as `Repeat r<n>: <choice>. Approved by user <date>` in `decisions.md`, where `<n>` is the last reviewed round. The check then ignores rounds up to `<n>`.
 - `ticket.py ready` refuses a round past 10 for one repo. Treat it like a recurring finding. Stop, find the unstated requirement or decision, and ask the user. Go on only with `Round cap <n>: Approved by user <date>` in `decisions.md`.
 - Before the final review, the change runs once where it will really run: a dev deploy, a dev run of the job or script, or a smoke call. Record the run link and result in `/tmp/<ticket>/real-run.md` and give it to the reviewer. If nothing can run for real, add a `No real run: <reason>` line to `decisions.md`.
 
 ## Repairing findings
 
-1. Before repairing a finding, search the scope for the same kind of bug (the same pattern, input shape or edge) and fix every instance in that repair.
+1. Before repairing a finding, search the scope for the same kind of bug (the same pattern, input shape or edge). Fix every instance in that repair and add a test for each one. List the instances in the repair note, and add each new failure mode to `<repo>-failure-modes.md`.
 2. Run `checks.py` (above); it picks the tests that touch the repair.
 3. Save the repair diff as `/tmp/<ticket>/<repo>-round-<n>.diff` (`git diff <last reviewed tree>`).
 4. Resume the controller with the ledger, the repair diff, the decision numbers it applies and a repair note saying what you searched and the `checks.py` result.

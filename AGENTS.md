@@ -12,6 +12,7 @@ A published playbook for ticket work across Claude and Codex: an orchestrator, C
 |---|---|
 | `README.md` | Public overview, setup steps and the gate limits. |
 | `ticket-workflow.md` | The playbook: roles, scratch files, review cycle, repairs, shipping. |
+| `delegation.md` | The delegation rules every orchestrator and controller reads before it starts a worker. |
 | `templates/` | Files users copy into their own setup: `CLAUDE.md`, `AGENTS.md`, hook snippets, scratch-file templates. |
 | `skills/` | Installable skills: `review-loop`, `be-review`, `fe-review`, `review-rubric`. |
 | `standards/` | Baseline backend and frontend standards used by the review skills. |
@@ -58,7 +59,7 @@ Install the linter with `pip install ruff==0.17.6`. The version must match `requ
 
 ## Rules
 
-- `templates/`, `skills/`, `standards/`, `ticket-workflow.md` and `docs/` are the product. Change them only when the task is about the workflow itself. Do not confuse `templates/AGENTS.md` or `templates/CLAUDE.md` with this file.
+- `templates/`, `skills/`, `standards/`, `ticket-workflow.md`, `delegation.md` and `docs/` are the product. Change them only when the task is about the workflow itself. Do not confuse `templates/AGENTS.md` or `templates/CLAUDE.md` with this file.
 - Do not edit `eval/v1/`. It is pinned for comparable results.
 - Do not "fix" the code under `eval/cases/`. The bugs there are planted, and `gold.json`, `fake/` and `hidden/` depend on them.
 - Do not change the `?v=` cache-busting numbers in `deck/index.html` unless you change `deck/app.js` or `deck/style.css`.
@@ -83,6 +84,7 @@ Run these from the repository root. Each must succeed:
 
 - `README.md`: overview, setup and gate limits.
 - `ticket-workflow.md`: the playbook.
+- `delegation.md`: the delegation rules.
 - `docs/scratch-files.md`, `docs/hosts.md`.
 - `eval/README.md`: how to run and read the evaluation.
 - `examples/document-followers/README.md`: a worked ticket.

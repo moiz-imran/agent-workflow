@@ -4,6 +4,8 @@ Language- and framework-agnostic rules for every backend repo. A repo's own stan
 
 Severity: a rule marked **(Blocking)** is Blocking when broken on a realistic path. Everything else is Should-fix, or a Nit for pure readability, unless the break is a correctness, data or security problem on its own.
 
+Realistic path: real data, a published contract, or a normal run can trigger the failure. Do not raise a finding for synthetic malformed inputs that no real producer or user can send. Do not raise a finding for a narrow concurrency race or a crash between two writes without a written requirement. If you cannot confirm whether a real source emits a shape, ask a Question.
+
 ## 1. Layering
 
 - Business logic depends on interfaces for infrastructure (database, queues, storage, third-party APIs), not on concrete clients. **(Blocking)** when a service imports an infrastructure SDK directly where the repo has an interface for it.
@@ -53,6 +55,7 @@ Severity: a rule marked **(Blocking)** is Blocking when broken on a realistic pa
 - Test data for stored payloads is built with the real builder or writer when one exists, not written by hand.
 - A filter, pattern or normaliser that ignores part of its input has a test showing a real change in the ignored part is still detected.
 - A fix for a bug adds the test that would have caught it.
+- If tests already cover working code, report extra mutation-test variants as Nit at most.
 
 ## 8. Naming
 

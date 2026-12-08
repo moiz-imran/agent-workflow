@@ -211,8 +211,21 @@ def main():
     assert out.returncode == 1 and "older code" in out.stdout and "F7 (rounds 1, 2, 3)" in out.stdout, out.stdout
     tool("checks.py", "run", "--ticket", TICKET, "--base", base, "--config", str(scfg), cwd=repo)
     tool("round.py", "save", "--ticket", TICKET, "--round", "3", cwd=repo)
+    out = tool("ticket.py", "ready", "--ticket", TICKET, "--repo", str(repo), cwd=repo, ok=False)
+    assert out.returncode == 1 and "failure-modes.md" in out.stdout, out.stdout
+    Path(f"/tmp/{TICKET}/demo-repo-failure-modes.md").write_text("- input x: malformed -> skip and log; test_x\n")
     out = tool("ticket.py", "ready", "--ticket", TICKET, "--repo", str(repo), cwd=repo)
     assert "READY" in out.stdout, out.stdout
+    # recurring: one file cited by Blocking/Should-fix lines in two rounds in a row repeats, whatever the IDs;
+    # a "Repeat r<n>:" decision clears it.
+    sys.path.insert(0, str(BIN))
+    import ticket as TK
+    rep = Path(tempfile.mkdtemp())
+    (rep / "x-review-ledger.md").write_text("## Round 1\n| N1 | Blocking | orderForm.ts:559 | a |\n"
+                                           "## Round 2\n- M1 Blocking (orderForm.ts:12, other.ts:3)\n## Round 3\n- R1 Should-fix y\n")
+    assert TK.recurring(rep) == ["orderForm.ts (findings in rounds 1 and 2)"], TK.recurring(rep)
+    (rep / "decisions.md").write_text("Repeat r2: user chose a new helper\n")
+    assert TK.recurring(rep) == [], TK.recurring(rep)
     # ready: a round past the cap blocks until decisions.md raises the cap with the user's approval.
     scratch = Path(f"/tmp/{TICKET}")
     past = scratch / "demo-repo-round-11.tree"

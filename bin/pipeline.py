@@ -44,10 +44,17 @@ ROLES = tomllib.loads((Path(__file__).resolve().parent / "roles.toml").read_text
 def role(name):
     """The worker-start flags for a role in roles.toml."""
     r = ROLES[name]
-    return f"--agent {r['agent']} --model {r['model']} --effort {r['effort']}"
+    # effort is optional: some agents take no effort flag.
+    return f"--agent {r['agent']} --model {r['model']}" + (f" --effort {r['effort']}" if r.get("effort") else "")
 
 
 PLAYBOOK = "~/agent-workflow/ticket-workflow.md"
+READ_ALL = f"Read {PLAYBOOK} first and follow your role in it."
+# Builders and investigators read only their sections: the rest of the playbook is the orchestrator's.
+READ = {"builder": f"Read only these sections of {PLAYBOOK}: Roles, After implementing, Repairing findings. The rest is the orchestrator's.",
+        "investigator": f"Read only these sections of {PLAYBOOK}: Roles, Scratch files. The rest is the orchestrator's."}
+CLIENT_RULES = ("Read the client add-on (~/agent-workflow/clients/<origin owner>/review.md) and the standards and rubric "
+                "it names: the reviewer judges your code by them.")
 
 
 def load(folder):
@@ -85,7 +92,12 @@ def start(p, title, agent, s, deps=True, where="current"):
 def head(s, ticket, folder):
     return [f"Ticket: {ticket}", *[f"Checkout: {r}" for r in s["repos"]], *[f"Related: {r}" for r in s["related"]],
             f"Base: {s['base']}", f"Scratch: {folder}", f"Decisions in force: {', '.join(decisions(folder)) or 'none yet'}",
-            f"Read {PLAYBOOK} first and follow your role in it.", ""]
+            READ_ALL,
+            "Never sleep or poll for a worker. After you start one, end your turn: Orca wakes you when it reports.", ""]
+
+
+def reading(lines, who):
+    return [READ[who] if line == READ_ALL else line for line in lines]
 
 
 def last_status(folder, repo):
@@ -128,13 +140,14 @@ def plan(ticket, folder, s, final, write=True):
     h = head(s, ticket, folder)
     m = folder / "map.md"
     if not s["small"] and not m.exists():
-        return 0, "investigate", "no map.md", "investigate", h + [
-            ("Role: investigator (read-only). Write map.md as the playbook's Scratch files section says, "
-            "including the fieldrefs.py checklist for every stored field the ticket changes, and end with the NEEDS_DECISION list.")]
+        return 0, "investigate", "no map.md", "investigate", reading(h, "investigator") + [
+            ("Role: investigator (read-only). Write map.md as the playbook's Scratch files section says, and keep it under "
+             "15 KB. Put the fieldrefs.py checklist for every stored field the ticket changes in map-fieldrefs.md, not map.md. "
+             "End map.md with the NEEDS_DECISION list. It includes every user-visible wording, label, layout or data binding "
+             "that the ticket does not state.")]
     if m.exists():
-        unmarked = sum(1 for line in m.read_text().splitlines() if re.match(r"\s*- \[ \]", line))
-        if unmarked:
-            return 2, "map", f"{unmarked} fieldrefs rows in map.md are unmarked; send them back to the investigator", None, []
+        if unmarked := T.unmarked_rows(folder):
+            return 2, "map", f"{unmarked} fieldrefs rows are unmarked; send them back to the investigator", None, []
         if not (folder / "plan-review.md").exists():
             return 2, "plan-review", "run the plan review (playbook, Before coding step 2) with the Agent tool, save plan-review.md, update map.md and decisions.md", None, []
     b = builders(s)
@@ -150,26 +163,37 @@ def plan(ticket, folder, s, final, write=True):
     done = [o for o in s["repos"] if o not in todo]
     hr = [f"Ticket: {ticket}", f"Checkout: {r}", *[f"Related: {o}" for o in others + s["related"]], *h[len(s["repos"]) + 1:]]
     if r not in b:
-        return 0, "build", f"no builder for {name} yet", f"build-{name}", hr + [
+        return 0, "build", f"no builder for {name} yet", f"build-{name}", reading(hr, "builder") + [
             f"Role: builder for the implementation phase in {name} only. Implement this repo's part per map.md "
-            "and decisions.md. Read the Related checkouts but never edit them: each repo has its own builder. "
+            "and decisions.md. Grep map-fieldrefs.md for a field when you need its writers and readers. Don't read it whole. "
+            "Read the Related checkouts but never edit them: each repo has its own builder. "
             + (f"{', '.join(T.repo_name(o) for o in done)} already passed review (CLEAN): build against its code as it is. "
                if done else "")
             + "If the cross-repo contract in decisions.md doesn't hold, stop with NEEDS_DECISION. "
+            "Before you write code, list every user-visible wording, label, layout or data binding that the ticket, map.md "
+            "and decisions.md don't state. If the list is not empty, stop with NEEDS_DECISION. "
+            "Keep what shared helpers return to their existing callers. When the change needs new behaviour, add new code "
+            "next to the helper. " + CLIENT_RULES + " "
+            f"Before the first review, write {folder}/{name}-failure-modes.md (playbook: After implementing). "
             "Before you report: checks.py run, round.py save, ticket.py ready for your checkout. "
             "Return the ready output, or NEEDS_DECISION items; never decide scope yourself."]
 
     again = T.recurring(folder)
     if again:
-        return 2, "recurring", f"raised in 3+ rounds: {'; '.join(again)}. Find the missing decision and ask the user (decision gate)", None, []
+        return 2, "recurring", (f"repeating: {'; '.join(again)}. Find the missing decision and ask the user (decision gate): "
+                                "redesign the area, put the file back to base and add new code beside it, or narrow the scope. "
+                                f"Record 'Repeat r<last round>: <the user's choice>' in {folder}/decisions.md"), None, []
     if st in ("NEEDS_DECISION", "NEEDS_OPUS", "INCOMPLETE"):  # NEEDS_OPUS: the old label
         return 2, "decide", f"{name} round {n} is {st}: read the ledger at that round and decide (or gate)", None, []
     if st == "FINDINGS":
         ledger = folder / f"{name}-review-ledger.md"
         opened = T.open_findings(ledger.read_text()) if ledger.exists() else []
-        lines = hr + [
+        lines = reading(hr, "builder") + [
             f"Repair round {n} of {name}: {', '.join(f for f, _ in opened) or 'see the ledger'}. Ledger: {ledger}",
-            "Follow the playbook's Repairing section (search for the same kind of bug, checks.py, save the repair diff, round.py save, ticket.py ready)."]
+            ("Fix each finding's whole kind of bug, not only the reported case. Search the change for the same pattern, "
+             "input shape or edge. Fix every instance and add a test for each one. List them in the repair note, and add "
+             f"each new failure mode to {folder}/{name}-failure-modes.md."),
+            "Follow the playbook's Repairing section (checks.py, save the repair diff, round.py save, ticket.py ready)."]
         p = brief(folder, f"repair-{name}-r{n}", lines) if write else folder / "briefs" / f"repair-{name}-r{n}.md"
         return 0, "repair", f"{name} round {n} has findings", None, [
             f"orca orchestration send --to {b[r]} --subject \"{ticket} repair r{n}\" --body-file {p}"]

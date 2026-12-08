@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Workflow gates, run as a PreToolUse hook (JSON on stdin) in Claude Code and Codex.
+"""Workflow gates, run as a PreToolUse hook (JSON on stdin) in Claude Code, Codex and Antigravity (agy).
 
 Repos are gated by gates.toml (next to this script): those matching gate_origins, minus any it ignores.
 No arguments: the hook. It blocks
@@ -433,30 +433,45 @@ def problem(cwd, skip, command):
             'approves skipping it, retry with REVIEW_GATE_SKIP="<their reason>" before the command.')
 
 
+def shell_call(payload):
+    """(command, cwd) from a PreToolUse payload. Each agent shapes it differently:
+    Claude sends Bash {command}, Codex {command} or {cmd} as a string or argv, agy toolCall.args.CommandLine."""
+    ti = (payload.get("toolCall") or {}).get("args") or payload.get("tool_input") or {}
+    command = ti.get("CommandLine") or ti.get("command") or ti.get("cmd") or ""
+    if isinstance(command, list):
+        command = command[-1] if command[:1] in (["bash"], ["sh"], ["zsh"]) else shlex.join(command)
+    return (command if isinstance(command, str) else ""), payload.get("cwd") or ti.get("workdir") or os.getcwd()
+
+
+def verdict(payload, reason):
+    """The deny (reason) or pass (None) answer in the calling agent's hook format, or None to print nothing."""
+    if "toolCall" in payload:
+        return {"decision": "deny", "reason": reason} if reason else None
+    return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                                   "permissionDecisionReason": reason}} if reason else None
+
+
 def hook():
     payload = json.load(sys.stdin)
     name, ti = payload.get("tool_name", ""), payload.get("tool_input") or {}
     if name.endswith(("__delegate_task", "__t3_thread_send")):
-        reasons = [dispatch_problem(ti.get("task") or ti.get("message") or "")]
+        reason = dispatch_problem(ti.get("task") or ti.get("message") or "")
     else:
-        # Claude sends Bash {command}; Codex shell tools may send {command} or {cmd}, as a string or argv.
-        command = ti.get("command") or ti.get("cmd") or ""
-        if isinstance(command, list):
-            command = command[-1] if command[:1] in (["bash"], ["sh"], ["zsh"]) else shlex.join(command)
-        if not isinstance(command, str) or not command:
-            return
-        cwd = payload.get("cwd") or ti.get("workdir") or os.getcwd()
-        reasons = [problem(c, s, command) for c, s in gated_operations(command, cwd)]
-        reasons += [pytest_problem(c, s, t, command) for c, s, t in pytest_runs(command, cwd)]
-        for brief in orca_briefs(command, cwd):
-            reasons.append(dispatch_problem(brief) if brief is not None else
-                           "Review gate: this orca command sends a brief the gate can't read (stdin "
-                           "or a missing file). Write it to a file and pass --spec-file/--body-file <path>.")
-    reason = next((r for r in reasons if r), None)
-    if reason:
-        print(json.dumps({"hookSpecificOutput": {
-            "hookEventName": "PreToolUse", "permissionDecision": "deny",
-            "permissionDecisionReason": reason}}))
+        command, cwd = shell_call(payload)
+        reason = gate_reason(command, cwd) if command else None
+    out = verdict(payload, reason)
+    if out:
+        print(json.dumps(out))
+
+
+def gate_reason(command, cwd):
+    reasons = [problem(c, s, command) for c, s in gated_operations(command, cwd)]
+    reasons += [pytest_problem(c, s, t, command) for c, s, t in pytest_runs(command, cwd)]
+    for brief in orca_briefs(command, cwd):
+        reasons.append(dispatch_problem(brief) if brief is not None else
+                       "Review gate: this orca command sends a brief the gate can't read (stdin "
+                       "or a missing file). Write it to a file and pass --spec-file/--body-file <path>.")
+    return next((r for r in reasons if r), None)
 
 
 def split_diff(text):
@@ -663,6 +678,11 @@ def selftest():
     assert not gated(os.path.expanduser("~/scratch/x"), "git@github.com:Client/app.git")
     CONFIG["gate_origins"] = ["github.com/client/*"]
     assert gated("/w/app", "git@github.com:Client/app.git") and not gated("/w/x", "git@github.com:Other/x.git")
+    agy = {"toolCall": {"name": "run_command", "args": {"CommandLine": "git push"}}, "cwd": "/w"}
+    assert shell_call(agy) == ("git push", "/w")
+    assert shell_call({"tool_input": {"cmd": ["bash", "-lc", "ls"]}, "cwd": "/w"}) == ("ls", "/w")
+    assert verdict(agy, "no") == {"decision": "deny", "reason": "no"} and verdict(agy, None) is None
+    assert verdict({}, None) is None and verdict({}, "no")["hookSpecificOutput"]["permissionDecision"] == "deny"
     del CONFIG["gate_origins"]
     CONFIG = saved
     assert TICKET_DIR.match("ABC-2233") and TICKET_DIR.match("AB2-7") and not TICKET_DIR.match("UTF-8x")
