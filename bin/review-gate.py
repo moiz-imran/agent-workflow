@@ -581,70 +581,208 @@ GUIDE_HTML = r"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/diff2html@3.4.48/bundles/css/diff2html.min.css">
 <script src="https://cdn.jsdelivr.net/npm/diff2html@3.4.48/bundles/js/diff2html-ui.min.js"></script>
 <style>
-:root{--bg:#fafaf9;--panel:#fff;--ink:#1c1917;--dim:#78716c;--line:#e7e5e4;--accent:#2563eb;--warn:#b45309;--warnbg:#fef3c7;--ok:#15803d}
-@media (prefers-color-scheme:dark){:root{--bg:#0c0a09;--panel:#1c1917;--ink:#e7e5e4;--dim:#a8a29e;--line:#292524;--accent:#60a5fa;--warn:#fbbf24;--warnbg:#3a2a05;--ok:#4ade80}}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 system-ui,sans-serif}
-header{padding:24px 16px 12px;max-width:1600px;margin:auto}h1{margin:0 0 4px;font-size:20px}
-.dim{color:var(--dim)}.pills{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
-.pill{border:1px solid var(--line);border-radius:99px;padding:2px 10px;font-size:12px;background:var(--panel)}
-.pill b{color:var(--ok)}.follow{margin-top:10px;padding:8px 12px;border-left:3px solid var(--warn);background:var(--warnbg)}
-main{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:16px;padding:0 16px 40px;max-width:1600px;margin:auto}
-@media (max-width:900px){main{grid-template-columns:minmax(0,1fr)}aside{order:-1}}
-@media (min-width:901px){aside{position:sticky;top:12px;align-self:start;max-height:calc(100vh - 24px);overflow:auto}}
-.card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px;margin-bottom:12px}
-.card h2{font-size:13px;text-transform:uppercase;letter-spacing:.05em;margin:0 0 8px;color:var(--dim)}
-.dec{padding:6px;border-radius:6px;margin-bottom:4px}.dec:target,.dec.hot{background:var(--warnbg)}
-.unseen{font-size:11px;color:var(--warn);font-weight:600}
-.badge{display:inline-block;font:600 11px ui-monospace,monospace;color:var(--accent);border:1px solid currentColor;border-radius:4px;padding:0 5px;text-decoration:none;margin-right:3px}
-details.file{background:var(--panel);border:1px solid var(--line);border-radius:8px;margin-bottom:12px}
-details.file>summary{cursor:pointer;padding:10px 12px;display:flex;flex-wrap:wrap;gap:6px 10px;align-items:baseline}
-.num{font:600 12px ui-monospace,monospace;color:var(--dim)}.path{font:600 13px ui-monospace,monospace;word-break:break-all}
-.why{flex-basis:100%;color:var(--dim)}.flagnote{margin:0 12px 8px;padding:6px 10px;border-left:3px solid var(--warn);background:var(--warnbg);font-size:13px}
-.flagnote a,.dec a{color:var(--accent);font:600 12px ui-monospace,monospace}.diff{overflow:auto;border-top:1px solid var(--line)}
-.decnote{margin:0 12px 8px;padding:6px 10px;border-left:3px solid var(--accent);font-size:13px}
-.badge.on{background:var(--accent);color:var(--panel);border-color:var(--accent)}
-tr.flag td{outline:2px solid var(--warn);outline-offset:-2px}tr.flag.fixed td{outline:1px dashed var(--ok)}
-.flagnote.fixed{border-left-color:var(--ok);background:none}.done{font-size:11px;color:var(--ok);font-weight:600}
-.sep{margin:20px 0 8px;color:var(--dim);font-size:12px;text-transform:uppercase;letter-spacing:.05em}
-button{font:inherit;font-size:12px;border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:6px;padding:3px 10px;cursor:pointer}
+:root{--bg:#f6f6f7;--panel:#fff;--sunk:#f0f0f2;--ink:#18181b;--dim:#5b5b65;--faint:#85858f;--line:rgba(24,24,27,.08);--line2:rgba(24,24,27,.16);
+ --accent:#2453b8;--accent-bg:#ebf0fa;--ok:#1d7a3e;--ok-bg:#e8f4ec;--warn:#a85a08;--warn-bg:#fcf2e0;--add:#1a7f37;--del:#c4262e;
+ --top:52px;--rail:312px;--r:12px;--rc:8px;--mono:ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,monospace}
+@media (prefers-color-scheme:dark){:root{--bg:#0f0f11;--panel:#17171a;--sunk:#1f1f23;--ink:#ececef;--dim:#a1a1aa;--faint:#71717a;
+ --line:rgba(255,255,255,.07);--line2:rgba(255,255,255,.13);--accent:#8fb0f0;--accent-bg:#1b2436;--ok:#5cc983;--ok-bg:#132619;--warn:#e2a543;--warn-bg:#2a2112;--add:#3fb950;--del:#f0605a}}
+*{box-sizing:border-box}html{scroll-padding-top:calc(var(--top) + 8px)}
+@media (prefers-reduced-motion:no-preference){html{scroll-behavior:smooth}}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased;font-variant-numeric:tabular-nums}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}
+a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
+.mono{font-family:var(--mono)}.dim{color:var(--dim)}
+svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+/* top bar */
+.bar{position:sticky;top:0;z-index:20;height:var(--top);display:flex;align-items:center;gap:16px;padding:0 24px;
+ background:color-mix(in srgb,var(--panel) 92%,transparent);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+.bar .id{font:500 13px var(--mono)}.bar .ttl{color:var(--dim)}.grow{flex:1}
+.prog{display:flex;align-items:center;gap:12px;font-size:12px;color:var(--dim);min-width:0}
+.prog .track{width:160px;height:4px;border-radius:2px;background:var(--sunk);overflow:hidden}
+.prog .fill{height:100%;background:var(--ok);transition:transform .2s ease-out;transform-origin:left}
+.seg{display:inline-flex;padding:2px;border-radius:var(--rc);background:var(--sunk)}
+.seg button{font-size:12px;padding:4px 12px;border-radius:6px;color:var(--dim);transition:background-color .15s,color .15s}
+.seg button[aria-pressed=true]{background:var(--panel);color:var(--ink);box-shadow:0 0 0 1px var(--line2)}
+/* shell */
+.shell{display:grid;grid-template-columns:var(--rail) minmax(0,1fr);gap:24px;padding:24px;max-width:1800px;margin:auto}
+.rail{position:sticky;top:calc(var(--top) + 24px);align-self:start;max-height:calc(100vh - var(--top) - 48px);display:flex;flex-direction:column;
+ background:var(--panel);border:1px solid var(--line);border-radius:var(--r);overflow:hidden}
+.tabs{display:flex;border-bottom:1px solid var(--line);padding:0 8px}
+.tabs button{flex:1;padding:12px 4px;font-size:13px;font-weight:500;color:var(--dim);border-bottom:2px solid transparent;margin-bottom:-1px;transition:color .15s}
+.tabs button:hover{color:var(--ink)}.tabs button[aria-selected=true]{color:var(--ink);border-color:var(--accent)}
+.count{margin-left:4px;font:12px var(--mono);color:var(--faint)}.count.hot{color:var(--warn)}
+.pane{overflow:auto;padding:8px;flex:1}.pane[hidden]{display:none}
+.grp{font-size:12px;font-weight:500;color:var(--faint);padding:16px 8px 4px}.grp:first-child{padding-top:8px}
+.fi{display:grid;grid-template-columns:16px 20px minmax(0,1fr);gap:8px;align-items:center;padding:4px 8px;min-height:44px;border-radius:var(--rc);color:var(--ink);transition:background-color .15s}
+.fi:hover{background:var(--sunk);text-decoration:none}.fi.cur{background:var(--accent-bg)}.fi.cur .n{color:var(--accent)}
+.fi .n{font:11px var(--mono);color:var(--faint);text-align:right}
+.fi .nm{min-width:0;line-height:1.3}.fi .nm b{display:block;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fi .sub{display:flex;gap:8px;align-items:center}.fi .sub small{flex:1;min-width:0}
+.fi .nm small{font-size:11px;color:var(--faint);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;direction:rtl;text-align:left}
+.fi.done .nm b{color:var(--faint);font-weight:400}
+.ck{width:16px;height:16px;border-radius:50%;border:1.5px solid var(--line2);display:grid;place-items:center}
+.done .ck{background:var(--ok);border-color:var(--ok)}.done .ck::after{content:"";width:4px;height:8px;border:solid var(--panel);border-width:0 2px 2px 0;transform:translateY(-1px) rotate(45deg)}
+.st{font:11px var(--mono);display:flex;gap:4px;align-items:center}.a{color:var(--add)}.d{color:var(--del)}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--warn)}
+.keys{border-top:1px solid var(--line);padding:8px 16px;font-size:12px;color:var(--faint)}
+kbd{font:11px var(--mono);padding:0 4px;border:1px solid var(--line2);border-bottom-width:2px;border-radius:4px;color:var(--dim)}
+.item{padding:12px 8px;font-size:13px}.item+.item{border-top:1px solid var(--line)}
+.item.flash{animation:flash 1.6s ease-out}@keyframes flash{0%,40%{background:var(--warn-bg)}}
+.item p{margin:4px 0 0;cursor:pointer;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}.item.full p{display:block}
+.item .where{margin-top:4px;font-size:12px;color:var(--faint)}.item .where a{font-family:var(--mono)}
+.chip{display:inline-block;font:500 12px var(--mono);color:var(--dim);border:1px solid var(--line2);border-radius:4px;padding:0 4px;transition:background-color .15s,color .15s,border-color .15s}
+button.chip:hover{color:var(--ink);border-color:var(--faint)}.chip.on{background:var(--accent);border-color:var(--accent);color:var(--panel)}
+.tag{display:inline-block;font-size:12px;font-weight:500;border-radius:4px;padding:0 8px}
+.tag.open{background:var(--warn-bg);color:var(--warn)}.tag.fixed{background:var(--ok-bg);color:var(--ok)}.tag.plain{background:var(--sunk);color:var(--dim)}
+.loc{font:12px var(--mono);margin-left:8px}
+/* overview */
+.ov{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:24px;margin-bottom:24px}
+.ov h1{margin:0 0 8px;font:500 24px/1.25 var(--mono)}.ov .sum{overflow-wrap:anywhere;margin:0;max-width:110ch;color:var(--dim);font-size:15px}
+.stats{display:flex;flex-wrap:wrap;gap:12px 40px;margin:20px 0;padding:16px 0;border-block:1px solid var(--line)}
+.stat small{display:block;font-size:12px;color:var(--dim)}.stat b{font-size:20px;font-weight:500}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr));gap:24px}
+.cols h3{margin:0 0 4px;font-size:13px;font-weight:500;color:var(--dim)}
+.cols ul{list-style:none;margin:0;padding:0}.cols li{overflow-wrap:anywhere;display:flex;gap:8px;padding:8px 0;font-size:13px}.cols li+li{border-top:1px solid var(--line)}
+.cols li svg{margin-top:2px}.cols .pass{color:var(--ok)}.cols .other{color:var(--faint)}
+.res{display:block;color:var(--dim);font-size:12px}
+/* file cards */
+.sep{display:flex;align-items:center;gap:12px;margin:32px 0 12px;font-size:13px;font-weight:500;color:var(--dim)}
+.sep::after{content:"";flex:1;height:1px;background:var(--line)}
+.file{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);margin-bottom:16px}
+.fh{position:sticky;top:var(--top);z-index:5;display:flex;align-items:center;gap:12px;padding:8px 12px 8px 8px;background:var(--panel);
+ border-bottom:1px solid var(--line);border-radius:var(--r) var(--r) 0 0}
+.file.shut .fh{border-bottom:0;border-radius:var(--r)}
+.fold{display:flex;align-items:center;gap:8px;min-width:0;flex:1;text-align:left;padding:4px;border-radius:4px}
+.fold svg{color:var(--faint);transition:transform .15s ease-out}.file.shut .fold svg{transform:rotate(-90deg)}
+.fold .n{flex:none;font:11px var(--mono);color:var(--faint);min-width:20px;text-align:right}
+.path{font:13px var(--mono);overflow-wrap:anywhere}.path .dir{color:var(--faint)}.path b{font-weight:500}
+.vw{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--dim);border:1px solid var(--line2);border-radius:var(--rc);padding:4px 12px;cursor:pointer;user-select:none;flex:none;transition:background-color .15s,color .15s}
+.vw:has(input:checked){background:var(--ok-bg);border-color:transparent;color:var(--ok)}.vw input{margin:0;accent-color:var(--ok)}
+.file.shut .body{display:none}
+.meta{padding:16px;display:grid;gap:8px;border-bottom:1px solid var(--line)}
+.why{margin:0;color:var(--dim)}.chips{display:flex;flex-wrap:wrap;gap:4px}
+.callout{display:flex;gap:12px;align-items:baseline;padding:8px 12px;border-radius:var(--rc);font-size:13px;text-align:left;width:100%;border-left:3px solid transparent;transition:background-color .15s}
+.callout.open{background:var(--warn-bg);border-color:var(--warn)}.callout.fixed{background:var(--ok-bg);border-color:var(--ok)}.callout.dec{background:var(--sunk);border-color:var(--accent)}
+.callout .chip{border-color:transparent;color:var(--accent);padding:0}
+.diff{overflow:auto;border-radius:0 0 var(--r) var(--r)}
+.d2h-file-header{display:none}.d2h-file-wrapper{border:0;border-radius:0;margin:0}
+/* signature: the margin mark that ties a diff line to its pushback note */
+tr.flag td:first-child{box-shadow:inset 3px 0 var(--warn)}tr.flag td{background-image:linear-gradient(var(--warn-bg),var(--warn-bg))}
+tr.flag.fixed td:first-child{box-shadow:inset 3px 0 var(--ok)}tr.flag.fixed td{background-image:none}
+tr.flash td{animation:flash 1.6s ease-out}
+@media (max-width:900px){.shell{grid-template-columns:minmax(0,1fr);padding:12px 16px;gap:16px}.rail{position:static;max-height:45vh}
+ .prog .track{display:none}.bar{padding:0 16px;gap:12px}.bar .ttl{display:none}.ov{padding:16px}.stats{gap:12px 24px}}
 </style></head><body>
 <script type="application/json" id="data">__DATA__</script>
-<header id="hd"></header><main><section id="files"></section><aside id="side"></aside></main>
+<div class="bar" id="bar"></div>
+<div class="shell"><nav class="rail" id="rail" aria-label="Review guide"></nav><main id="main"></main></div>
 <script>
 const D=JSON.parse(document.getElementById('data').textContent);
+const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)];
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const used=new Set(D.files.flatMap(f=>f.decisions||[]));
-let layout=matchMedia('(max-width:900px)').matches?'line-by-line':'side-by-side';
-document.title=D.ticket+' review';
-hd.innerHTML=`<h1>${esc(D.ticket)} review guide</h1><div class="dim">${esc(D.summary)}</div>
-<div class="pills"><span class="pill">base ${esc(D.base)}</span>${(D.checks||[]).map(c=>`<span class="pill">${esc(c.cmd)}: <b>${esc(c.result)}</b></span>`).join('')}
-<button id="lay">Toggle side-by-side</button></div>
-${(D.follow_ups||[]).map(x=>`<div class="follow">Follow-up: ${esc(x)}</div>`).join('')}`;
-side.innerHTML=`<div class="card"><h2>Decisions</h2>${Object.entries(D.decisions).map(([k,t])=>`<div class="dec" id="${k}">
-<span class="badge">${k}</span>${used.has(k)?'':'<span class="unseen">NOT IN ANY FILE NOTE</span>'}<div>${esc(t)}</div></div>`).join('')}</div>
-<div class="card"><h2>Where review pushed back</h2>${(D.pushback||[]).map(p=>`<div class="dec"><a href="#f-${D.files.findIndex(f=>f.path===p.path)}">${esc(p.path.split('/').pop())}:${p.line}</a>
-${p.fixed?'<span class="done">FIXED</span>':'<span class="unseen">OPEN</span>'}<div>${esc(p.what)}</div></div>`).join('')||'<span class="dim">None</span>'}</div>`;
-function draw(){files.innerHTML='';let n=0,sep=false;D.files.forEach((f,i)=>{
- if(f.skim&&!sep){sep=true;files.insertAdjacentHTML('beforeend','<div class="sep">Skim</div>')}
- const flags=(D.pushback||[]).filter(p=>p.path===f.path);
- const el=document.createElement('details');el.className='file';el.id='f-'+i;el.open=!f.skim;
- el.innerHTML=`<summary><span class="num">${f.skim?'·':++n}</span><span class="path">${esc(f.path)}</span>
- ${(f.decisions||[]).map(k=>`<a class="badge" href="#${k}">${k}</a>`).join('')}<span class="why">${esc(f.why||'')}</span></summary>
- <div class="decnotes"></div>${flags.map(p=>`<div class="flagnote${p.fixed?' fixed':''}">${p.fixed?'Fixed':'Open'}, line ${p.line}: ${esc(p.what)}</div>`).join('')}<div class="diff"></div>`;
- files.append(el);
- const out=/^(new|deleted) file mode/m.test(f.diff)?'line-by-line':layout;
- new Diff2HtmlUI(el.querySelector('.diff'),f.diff,{drawFileList:false,outputFormat:out,matching:'lines',highlight:false,colorScheme:'auto'}).draw();
- const nums=el.querySelectorAll(out==='side-by-side'?'.d2h-file-side-diff:last-child .d2h-code-side-linenumber':'.line-num2');
- flags.forEach(p=>nums.forEach(c=>{if(c.textContent.trim()==p.line)c.closest('tr').classList.add('flag',...(p.fixed?['fixed']:[]))}));
-});}
-draw();
-lay.onclick=()=>{layout=layout==='side-by-side'?'line-by-line':'side-by-side';draw()};
-// Click a badge: show that decision under the file (works when the sidebar is off screen) and flash it in the sidebar.
-document.addEventListener('click',e=>{const b=e.target.closest('summary .badge');if(!b)return;e.preventDefault();
- const k=b.textContent,box=b.closest('details').querySelector('.decnotes'),open=box.querySelector(`[data-k="${k}"]`);
- b.classList.toggle('on',!open);if(open)return open.remove();
- box.insertAdjacentHTML('beforeend',`<div class="decnote" data-k="${k}"><b>${k}</b> ${esc(D.decisions[k]||'Not in decisions.md')}</div>`);
- const d=document.getElementById(k);if(d){d.classList.add('hot');setTimeout(()=>d.classList.remove('hot'),1500)}});
+const KEY='review-guide:'+D.ticket+':'+D.base;
+// Browser storage only remembers per-viewer conveniences; the page works without it.
+const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}};
+const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{}};
+const hash=s=>{let h=5381;for(let i=0;i<s.length;i++)h=(h*33^s.charCodeAt(i))|0;return h.toString(36)};
+const notes=D.pushback||[],checks=D.checks||[],follow=D.follow_ups||[];
+let n=0;
+D.files.forEach((f,i)=>{let a=0,d=0,h=false;
+ for(const l of f.diff.split('\n')){if(l.startsWith('@@'))h=true;else if(h&&l[0]==='+')a++;else if(h&&l[0]==='-')d++}
+ const cut=f.path.lastIndexOf('/');
+ Object.assign(f,{i,add:a,del:d,dir:f.path.slice(0,cut+1),base:f.path.slice(cut+1),h:hash(f.diff),n:f.skim?'·':++n,notes:notes.filter(p=>p.path===f.path),
+  status:/^new file mode/m.test(f.diff)?'new':/^deleted file mode/m.test(f.diff)?'deleted':/^rename from/m.test(f.diff)?'renamed':''})});
+// A file counts as viewed only while its diff is unchanged, so a new snapshot shows edited files again.
+const viewed=load(KEY,{}),isViewed=f=>viewed[f.path]===f.h;
+let layout=load('review-guide:layout',innerWidth>=1500?'side-by-side':'line-by-line');
+const used={};D.files.forEach(f=>(f.decisions||[]).forEach(k=>(used[k]=used[k]||[]).push(f)));
+const decs=Object.entries(D.decisions).sort(([a],[b])=>a.localeCompare(b,undefined,{numeric:true}));
+const open=notes.filter(p=>!p.fixed),fileOf=p=>D.files.find(f=>f.path===p.path);
+const ICON={check: `<svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7"/></svg>`, dot: `<svg class="i" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2"/></svg>`, arrow: `<svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4"/></svg>`},fmt=x=>x.toLocaleString('en-US');
+const tot=D.files.reduce((s,f)=>[s[0]+f.add,s[1]+f.del],[0,0]);
+
+bar.innerHTML=`<span class="id">${esc(D.ticket)}</span><span class="ttl">Review guide</span><span class="grow"></span>
+<div class="prog"><span id="pt"></span><div class="track"><div class="fill" id="pf" style="transform:scaleX(0)"></div></div></div>
+<div class="seg" role="group" aria-label="Diff layout"><button data-l="side-by-side">Split</button><button data-l="line-by-line">Unified</button></div>`;
+
+const fileItem=f=>`<a class="fi" href="#f-${f.i}" data-i="${f.i}"><span class="ck"></span><span class="n">${f.n}</span>
+<span class="nm"><b title="${esc(f.path)}">${esc(f.base)}</b><span class="sub"><small>${esc(f.dir.slice(0,-1))||'&nbsp;'}</small>
+<span class="st">${f.notes.some(p=>!p.fixed)?'<span class="dot" title="Open review note"></span>':''}<span class="a">+${f.add}</span><span class="d">−${f.del}</span></span></span></span></a>`;
+const noteItem=p=>{const f=fileOf(p);return `<div class="item"><span class="tag ${p.fixed?'fixed':'open'}">${p.fixed?'Fixed':'Open'}</span>
+<a class="loc" href="#f-${f?f.i:''}" data-go="${f?f.i:''}" data-line="${p.line}">${esc(p.path.split('/').pop())}:${p.line}</a><p>${esc(p.what)}</p></div>`};
+rail.innerHTML=`<div class="tabs" role="tablist">
+<button role="tab" aria-selected="true" data-t="files">Files<span class="count">${D.files.length}</span></button>
+<button role="tab" aria-selected="false" data-t="decs">Decisions<span class="count">${decs.length}</span></button>
+<button role="tab" aria-selected="false" data-t="notes">Pushback<span class="count${open.length?' hot':''}">${open.length||notes.length}</span></button></div>
+<div class="pane" data-p="files"><div class="grp">Read in order</div>${D.files.filter(f=>!f.skim).map(fileItem).join('')}
+${D.files.some(f=>f.skim)?`<div class="grp">Skim</div>${D.files.filter(f=>f.skim).map(fileItem).join('')}`:''}</div>
+<div class="pane" data-p="decs" hidden>${decs.map(([k,t])=>`<div class="item" id="dec-${esc(k)}"><span class="chip">${esc(k)}</span>
+${used[k]?'':' <span class="tag plain">Not in any file note</span>'}<p title="Click to expand">${esc(t)}</p>
+${used[k]?`<div class="where">Used in ${used[k].map(f=>`<a href="#f-${f.i}">${esc(f.base)}</a>`).join(', ')}</div>`:''}</div>`).join('')}</div>
+<div class="pane" data-p="notes" hidden>${[...open,...notes.filter(p=>p.fixed)].map(noteItem).join('')||'<div class="item dim">No pushback recorded.</div>'}</div>
+<div class="keys"><kbd>j</kbd> <kbd>k</kbd> next / previous file · <kbd>v</kbd> mark viewed</div>`;
+
+const card=f=>`<article class="file" id="f-${f.i}"><header class="fh">
+<button class="fold" aria-expanded="true"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
+<span class="n">${f.n}</span><span class="path"><span class="dir">${esc(f.dir)}</span><b>${esc(f.base)}</b></span>${f.status?`<span class="tag plain">${f.status}</span>`:''}</button>
+<span class="st"><span class="a">+${fmt(f.add)}</span><span class="d">−${fmt(f.del)}</span></span>
+<label class="vw"><input type="checkbox"> Viewed</label></header>
+<div class="body"><div class="meta"><p class="why">${esc(f.why||'')}</p>
+${(f.decisions||[]).length?`<div class="chips">${f.decisions.map(k=>`<button class="chip" data-k="${esc(k)}">${esc(k)}</button>`).join('')}</div>`:''}
+<div class="decnotes"></div>
+${f.notes.map(p=>`<button class="callout ${p.fixed?'fixed':'open'}" data-go="${f.i}" data-line="${p.line}"><span class="tag ${p.fixed?'fixed':'open'}">${p.fixed?'Fixed':'Open'}</span><span><span class="mono">L${p.line}</span> ${esc(p.what)}</span></button>`).join('')}
+</div><div class="diff"></div></div></article>`;
+main.innerHTML=`<section class="ov"><h1>${esc(D.ticket)}</h1><p class="sum">${esc(D.summary)}</p>
+<div class="stats"><div class="stat"><small>Files</small><b>${n} to read</b> <span class="dim">· ${D.files.length-n} skim</span></div>
+<div class="stat"><small>Lines</small><b class="a">+${fmt(tot[0])}</b> <b class="d">−${fmt(tot[1])}</b></div>
+<div class="stat"><small>Pushback</small><b>${open.length} open</b> <span class="dim">· ${notes.length-open.length} fixed</span></div>
+<div class="stat"><small>Base</small><b class="mono" title="${esc(D.base)}">${esc(String(D.base).slice(0,10))}</b></div></div>
+<div class="cols">${checks.length?`<div><h3>Checks</h3><ul>${checks.map(c=>{const ok=/\bpass/i.test(c.result);
+ return `<li><span class="${ok?'pass':'other'}">${ok?ICON.check:ICON.dot}</span><span>${esc(c.cmd)}<span class="res">${esc(c.result)}</span></span></li>`}).join('')}</ul></div>`:''}
+${follow.length?`<div><h3>Follow-ups, outside this change</h3><ul>${follow.map(x=>`<li><span class="other">${ICON.arrow}</span><span>${esc(x)}</span></li>`).join('')}</ul></div>`:''}</div></section>
+${D.files.map(f=>(f.skim&&!D.files[f.i-1]?.skim?'<div class="sep">Skim</div>':'')+card(f)).join('')}`;
+
+function draw(f){if(f.drawn===layout)return;const el=$(`#f-${f.i} .diff`);el.innerHTML='';
+ const out=f.status==='new'||f.status==='deleted'?'line-by-line':layout;
+ new Diff2HtmlUI(el,f.diff,{drawFileList:false,fileContentToggle:false,outputFormat:out,matching:'lines',highlight:false,colorScheme:'auto'}).draw();
+ const nums=$$(out==='side-by-side'?'.d2h-file-side-diff:last-child .d2h-code-side-linenumber':'.line-num2',el);
+ f.notes.forEach(p=>nums.forEach(c=>{if(c.textContent.trim()==p.line){const tr=c.closest('tr');tr.classList.add('flag');tr.classList.toggle('fixed',!!p.fixed);tr.dataset.line=p.line}}));
+ f.drawn=layout}
+// Diffs render on first open, so skim and viewed files cost nothing until needed.
+function setOpen(f,on){const el=$('#f-'+f.i);el.classList.toggle('shut',!on);$('.fold',el).setAttribute('aria-expanded',on);if(on)draw(f)}
+function progress(){const c=D.files.filter(isViewed).length;pt.textContent=`${c} of ${D.files.length} viewed`;pf.style.transform=`scaleX(${c/D.files.length})`;
+ D.files.forEach(f=>{$(`.fi[data-i="${f.i}"]`).classList.toggle('done',isViewed(f));$(`#f-${f.i} .vw input`).checked=isViewed(f)})}
+function setViewed(f,on){if(on)viewed[f.path]=f.h;else delete viewed[f.path];save(KEY,viewed);progress();
+ const el=$('#f-'+f.i),above=el.getBoundingClientRect().top<0;setOpen(f,!on);if(on&&above)el.scrollIntoView({behavior:'instant'})}
+function setLayout(l){layout=l;save('review-guide:layout',l);$$('.seg button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.l===l));
+ D.files.forEach(f=>{if(!$('#f-'+f.i).classList.contains('shut'))draw(f)})}
+function goTo(f,line){setOpen(f,true);const tr=line&&$(`#f-${f.i} tr[data-line="${line}"]`),t=tr||$('#f-'+f.i);
+ t.scrollIntoView({block:tr?'center':'start'});if(tr){tr.classList.remove('flash');void tr.offsetWidth;tr.classList.add('flash')}}
+function tab(t){$$('.tabs button').forEach(b=>b.setAttribute('aria-selected',b.dataset.t===t));$$('.pane').forEach(p=>p.hidden=p.dataset.p!==t)}
+
+D.files.forEach(f=>setOpen(f,!f.skim&&!isViewed(f)));progress();setLayout(layout);
+document.addEventListener('click',e=>{const t=e.target;let b;
+ if(b=t.closest('.seg button'))return setLayout(b.dataset.l);
+ if(b=t.closest('.tabs button'))return tab(b.dataset.t);
+ if(b=t.closest('.fold')){const f=D.files[b.closest('.file').id.slice(2)];return setOpen(f,b.getAttribute('aria-expanded')!=='true')}
+ if(b=t.closest('[data-go]')){e.preventDefault();return goTo(D.files[b.dataset.go],b.dataset.line)}
+ if(b=t.closest('.fi,.where a')){e.preventDefault();return goTo(D.files[b.getAttribute('href').slice(3)])}
+ if(b=t.closest('.item p'))return b.parentElement.classList.toggle('full');
+ if(b=t.closest('button.chip')){const k=b.dataset.k,box=$('.decnotes',b.closest('.file')),had=$(`[data-k="${CSS.escape(k)}"]`,box);
+  b.classList.toggle('on',!had);if(had)return had.remove();
+  box.insertAdjacentHTML('beforeend',`<div class="callout dec" data-k="${esc(k)}"><span class="chip">${esc(k)}</span><span>${esc(D.decisions[k]||'Not in decisions.md')}</span></div>`);
+  const d=document.getElementById('dec-'+k);if(d){d.classList.remove('flash');void d.offsetWidth;d.classList.add('flash')}}});
+document.addEventListener('change',e=>{const c=e.target.closest('.vw input');if(c)setViewed(D.files[c.closest('.file').id.slice(2)],c.checked)});
+// Track the file under the sticky bar, for the rail highlight and the j/k/v keys.
+let cur=0;const barH=()=>parseInt(getComputedStyle(document.documentElement).getPropertyValue('--top'))+20;
+function track(){let c=0;D.files.forEach(f=>{if($('#f-'+f.i).getBoundingClientRect().top<=barH()+4)c=f.i});
+ if(c===cur&&$('.fi.cur'))return;cur=c;$$('.fi.cur').forEach(x=>x.classList.remove('cur'));const it=$(`.fi[data-i="${c}"]`);it.classList.add('cur');
+ const p=it.closest('.pane'),r=it.getBoundingClientRect(),pr=p.getBoundingClientRect();if(r.top<pr.top||r.bottom>pr.bottom)p.scrollTop+=r.top-pr.top-pr.height/2}
+addEventListener('scroll',()=>requestAnimationFrame(track),{passive:true});track();
+addEventListener('keydown',e=>{if(e.metaKey||e.ctrlKey||e.altKey||/INPUT|TEXTAREA|SELECT/.test(e.target.tagName))return;
+ const s={j:1,k:-1}[e.key];if(s){const f=D.files[Math.min(D.files.length-1,Math.max(0,cur+s))];$('#f-'+f.i).scrollIntoView();cur=f.i;$$('.fi.cur').forEach(x=>x.classList.remove('cur'));$(`.fi[data-i="${f.i}"]`).classList.add('cur')}
+ else if(e.key==='v'){const f=D.files[cur];setViewed(f,!isViewed(f))}});
 </script></body></html>"""
 
 
