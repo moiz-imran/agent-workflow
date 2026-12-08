@@ -47,6 +47,7 @@ Use it when the work is big enough to justify the handoffs: real decisions, seve
 | [`bin/`](bin/) | The scripts, below. Python 3.11+, standard library only. |
 | [`templates/`](templates/) | `map.md`, `decisions.md`, review ledger, review guide and the hook snippets. |
 | [`docs/scratch-files.md`](docs/scratch-files.md) | Each scratch file, who writes it and what it holds. |
+| [`delegation.md`](delegation.md) | The delegation rules: what each role owns, how to brief a worker, and how review rounds start. |
 | [`docs/hosts.md`](docs/hosts.md) | Running it in plain Claude Code, with T3 Code and Orca as examples of adapting it to an orchestrator app. |
 | [`adapters/orca/`](adapters/orca/README.md) | Orca plugins: a guard that enforces `roles.toml`, a Diff Tour editor for your read, a ticket board, and prechecks for the automations. |
 | [`examples/document-followers/`](examples/document-followers/) | A ticket worked end to end: moving a document shouldn't lose its followers. From the first, two-agent version. |
@@ -61,7 +62,7 @@ Use it when the work is big enough to justify the handoffs: real decisions, seve
 | `review-gate.py` | The PreToolUse hook: blocks pushes and PR creation without a CLEAN receipt, full test-suite runs, and review briefs until `ticket.py ready` passes. Also writes receipts, the review page (`guide`) and the evidence archive. |
 | `checks.py` | Runs a repo's lint, type check and the unit tests that touch the change (from `checks.toml`), marks each failure NEW or BASELINE against the base, and writes the receipt. |
 | `round.py` | Saves a review round's snapshot, baseline diff and repair diff; verifies a later tree still matches. |
-| `ticket.py` | `status` (where the ticket is, from files rather than memory), `ready` (the gate before a review), `recurring` (findings that survive repairs). |
+| `ticket.py` | `status` (where the ticket is, from files rather than memory), `ready` (the gate before a review), `recurring` (findings that survive repairs, and files cited by required findings in two rounds in a row). |
 | `pipeline.py` | `next` decides a ticket's next phase from its scratch folder, writes the brief and prints the command that starts it, with the agent and model from `roles.toml`. `status` prints every open ticket's phase as JSON. |
 | `outcomes.py` | Appends validated per-round rows and summarises rounds, findings and human review across tickets. |
 | `usage.py` | Adds up a ticket's Claude and Codex token use from the local transcripts. `--save` appends it to `usage.csv` before the transcripts go. |

@@ -9,15 +9,17 @@ status:   rounds, last status, open findings, missing outcomes rows, and whether
           checks receipt and the last saved round match the code as it is now.
 ready:    the gate before a review is sent. Exit 1, listing each problem, unless:
           the checks receipt is for the current code and passed; the current code is
-          saved as a round; every fieldrefs row in map.md is marked; plan-review.md
+          saved as a round; every fieldrefs row in map*.md is marked; plan-review.md
           exists when map.md does; every CHANGES_REQUESTED human review on the branch's
           PR has a `--round human --status CHANGES_REQUESTED` outcomes row (skipped when
           gh can't answer); the round is not past ROUND_CAP for this repo, unless
           decisions.md has "Round cap <n>: Approved by user <date>" raising it to <n>.
+          <repo>-failure-modes.md exists (the builder's self-check, playbook: After implementing).
           --final also needs real-run.md, or a decisions.md line starting "No real run:".
-recurring: findings raised in 3 or more rounds. A finding that survives two repairs
-          usually means a missing decision, not missing code. status and ready
-          warn about these since the last CLEAN round.
+recurring: findings raised in 3 or more rounds, and files cited by Blocking or Should-fix
+          lines in two rounds in a row. Either usually means a missing decision, not
+          missing code. status and ready warn about these since the last CLEAN round.
+          A decisions.md line "Repeat r<n>: <what the user chose>" clears rounds up to n.
 
 ponytail: ledgers are free text. Findings are lines with "**F<id> Blocking|Should-fix";
 a finding is closed when a later line names it with closed/resolved/fixed/withdrawn/
@@ -25,6 +27,7 @@ superseded/verified, and every finding before the last CLEAN round is closed. Le
 """
 import argparse
 import csv
+import itertools
 import json
 import os
 import re
@@ -39,6 +42,9 @@ CLOSED = re.compile(r"\b(F[\w-]*\d[\w-]*(?:\s*[/,]\s*F[\w-]*\d[\w-]*)*)\b[^.\n]{
                     r"\b(closed|resolved|fixed|withdrawn|superseded|verified)\b", re.IGNORECASE)
 CLEAN = re.compile(r"^(?:- )?(?:\*\*)?CLEAN\b", re.MULTILINE)
 ROUND = re.compile(r"^## Round (\d+)", re.MULTILINE)
+SEVERE = re.compile(r"\b(Blocking|Should-fix|CRITICAL)\b", re.IGNORECASE)
+# ponytail: a file:line cite on a Blocking/Should-fix line is the "area"; ledgers cite code that way in tables and prose.
+CITE = re.compile(r"([\w.-]+\.(?:py|tsx?|jsx?|sql|ya?ml|json|s?css|java|go|kt)):\d+")
 # ponytail: one cap for every repo; median ticket needs 2-8 rounds, the 38-50 round outliers burned ~36% of Codex tokens.
 ROUND_CAP = 10
 
@@ -171,19 +177,18 @@ def status(a, folder):
             print(f"   {p}")
     again = recurring(folder)
     if again:
-        print(f"\nRaised in 3+ rounds: {'; '.join(again)}. Is a decision missing?")
+        print(f"\nRepeating: {'; '.join(again)}. Is a decision missing?")
     return 0
 
 
 def ready(a, folder):
     _, tree, saved, problems = code_state(folder, a.repo)
-    m = folder / "map.md"
-    if m.exists():
-        unmarked = sum(1 for line in m.read_text().splitlines() if re.match(r"\s*- \[ \]", line))
-        if unmarked:
-            problems.append(f"{unmarked} fieldrefs rows in map.md are not marked")
-        if not (folder / "plan-review.md").exists():
-            problems.append("no plan-review.md (playbook: Before coding)")
+    if unmarked := unmarked_rows(folder):
+        problems.append(f"{unmarked} fieldrefs rows in map.md or map-fieldrefs.md are not marked")
+    if (folder / "map.md").exists() and not (folder / "plan-review.md").exists():
+        problems.append("no plan-review.md (playbook: Before coding)")
+    if not (folder / f"{repo_name(a.repo)}-failure-modes.md").exists():
+        problems.append(f"no {repo_name(a.repo)}-failure-modes.md (the builder's self-check, playbook: After implementing)")
     if gap := unrecorded_reviews(folder, a.repo):
         problems.append(gap)
     d = folder / "decisions.md"
@@ -202,31 +207,46 @@ def ready(a, folder):
     for p in problems:
         print(f"NOT READY: {p}")
     if again:
-        print(f"WARNING: raised in 3+ rounds: {'; '.join(again)}. Is a decision missing? Ask the user before repairing again.")
+        print(f"WARNING: repeating: {'; '.join(again)}. Is a decision missing? Ask the user before repairing again.")
     if not problems:
         print(f"READY: tree {tree[:12]}")
     return 1 if problems else 0
 
 
+def unmarked_rows(folder):
+    """Unmarked fieldrefs rows; the checklist lives in map-fieldrefs.md, or in map.md on older tickets."""
+    return sum(1 for f in ("map.md", "map-fieldrefs.md") if (folder / f).exists()
+               for line in (folder / f).read_text().splitlines() if re.match(r"\s*- \[ \]", line))
+
+
 def recurring(folder, since_clean=True):
-    """Findings raised in 3 or more rounds: repaired twice and still coming back."""
+    """Repeats: a finding ID raised in 3 or more rounds, or a file cited by Blocking/Should-fix
+    lines in two rounds in a row. Reviewers renumber a repeat each round, so the file catches what the ID misses."""
+    d = folder / "decisions.md"
+    acked = max([0, *map(int, re.findall(r"^\s*Repeat r(\d+):", d.read_text(), re.MULTILINE))]) if d.exists() else 0
     out = []
     for led in ledgers(folder):
         rs = rounds(led.read_text(errors="ignore"))
         clean = [i for i, (_, body) in enumerate(rs) if CLEAN.search(body)]
         if since_clean and clean:
             rs = rs[clean[-1] + 1:]
+        rs = [(n, body) for n, body in rs if n > acked]
         seen = {}
         for n, body in rs:
             for f in {m[1] for m in RAISED.finditer(body)}:
                 seen.setdefault(f, []).append(n)
         out += [f"{f} (rounds {', '.join(map(str, ns))})" for f, ns in seen.items() if len(ns) >= 3]
+        cited = [(n, {f for line in body.splitlines() if SEVERE.search(line) for f in CITE.findall(line)}) for n, body in rs]
+        for (n1, a), (n2, b) in itertools.pairwise(cited):
+            if a & b and not CLEAN.search(dict(rs)[n1]):
+                out.append(f"{', '.join(sorted(a & b))} (findings in rounds {n1} and {n2})")
+                break
     return out
 
 
 def recurring_cmd(a, folder):
     found = recurring(folder, since_clean=False)
-    print("\n".join(found) if found else "no finding was raised in 3 or more rounds")
+    print("\n".join(found) if found else "nothing repeats: no finding in 3+ rounds, no file in two rounds in a row")
     return 0
 
 

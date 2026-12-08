@@ -4,9 +4,11 @@ Each ticket gets one folder outside every repo: `/tmp/<ticket>/`. Every agent on
 
 | File | Written by | What it holds | Template |
 |---|---|---|---|
-| `map.md` | Investigator | The investigation handoff: pinned base, `path:line` evidence, current behaviour, every writer and reader of stored data the ticket changes (from `fieldrefs.py`), options with a recommendation, check commands, and a closing `NEEDS_DECISION` list. Skipped for a small ticket. | [map.md](../templates/map.md) |
+| `map.md` | Investigator | The investigation handoff: pinned base, `path:line` evidence, current behaviour, a summary of the writers and readers of stored data the ticket changes, options with a recommendation, check commands, and a closing `NEEDS_DECISION` list. Kept under 15 KB, because every builder turn re-reads it. Skipped for a small ticket. | [map.md](../templates/map.md) |
+| `map-fieldrefs.md` | Investigator | The full `fieldrefs.py` checklist: every writer and reader of each stored field the ticket changes, `path:line` each, every row marked writer, reader or not relevant. `ticket.py ready` refuses while a row is unmarked. Builders grep it and don't read it whole. | — |
 | `decisions.md` | Orchestrator | Binding decisions `D1`, `D2`…, one per `NEEDS_DECISION` item. Briefs cite them by number. Dropping or deferring a requirement needs the user's `Approved by user <date>`. | [decisions.md](../templates/decisions.md) |
 | `plan-review.md` | Plan reviewer (fresh subagent of the orchestrator's host) | Missed writers and readers, unhandled failure modes and gaps between the decisions and the ticket's intent, before coding starts. | — |
+| `<repo>-failure-modes.md` | Builder | The builder's self-check before the first review: each new input, write path and event, how the code handles malformed input, a partial failure and a replay, and the test for each. `ticket.py ready` refuses without it. | — |
 | `checks/<repo>-result.json` | `checks.py` | The checks receipt: the tree it ran on, pass or fail, NEW vs BASELINE failures. `round.py save` and `ticket.py ready` refuse without a passing one for the current tree. | — |
 | `<repo>-baseline.diff` | `round.py save` | `git diff --binary <base> -- .`, saved before each review round. | — |
 | `<repo>-round-<n>.diff` | `round.py save` / builder | The repair since the last reviewed snapshot: all a delta review reads besides the findings and the callers it touches. | — |

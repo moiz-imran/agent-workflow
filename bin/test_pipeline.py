@@ -30,9 +30,14 @@ def main():
         (folder / "map.md").write_text("- [ ] writer foo\n")
         assert phase() == (2, "map")
         (folder / "map.md").write_text("- [x] writer foo\n")
+        (folder / "map-fieldrefs.md").write_text("- [ ] reader foo\n")
+        assert phase() == (2, "map")
+        (folder / "map-fieldrefs.md").write_text("- [x] reader foo\n")
         assert phase() == (2, "plan-review")
         (folder / "plan-review.md").write_text("ok\n")
         assert phase() == (0, "build")
+        lines = P.plan("TST-1", folder, s, False)[4]
+        assert P.READ["builder"] in lines and P.READ_ALL not in lines and "failure-modes.md" in lines[-1], lines
         s["builder"] = "dispatch:b1"  # pre-split state still covers every repo
         assert phase() == (2, "not-ready")
 

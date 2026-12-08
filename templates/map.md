@@ -10,6 +10,10 @@ What the orchestrator asked, in one or two lines.
 
 - What happens today, each claim with evidence: `path/to/file.ts:42`.
 
+## Writers and readers
+
+A summary. The full `fieldrefs.py` checklist goes in `map-fieldrefs.md`.
+
 ## Relevant code
 
 | Path | Why it matters |
@@ -36,3 +40,4 @@ npm test -- path/to/file.test.ts
 ## NEEDS_DECISION
 
 1. **<decision>.** Options: A / B. Recommend A because …
+2. **<user-visible wording, label, layout or data binding the ticket does not state>.** Options: … Recommend …
