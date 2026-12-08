@@ -35,7 +35,7 @@ LEGACY = {"REPAIR_REQUIRED": "FINDINGS", "NOT_CLEAN": "FINDINGS", "CHANGES_NEEDE
 REPO_ALIASES = {}  # old short repo names -> directory names, if your history has any
 COMBINED = Path.home() / "agent-workflow" / "outcomes.csv"
 HERE = Path(__file__).resolve().parent
-WORKFLOW_FILES = ["ticket-workflow.md", "standards/*.md", "clients/*/*.md", "bin/*.py", "bin/*.toml",
+WORKFLOW_FILES = ["ticket-workflow.md", "delegation.md", "standards/*.md", "clients/*/*.md", "bin/*.py", "bin/*.toml",
                   "~/.claude/CLAUDE.md", "~/.claude/skills/*review*/SKILL.md", "~/.codex/skills/*review*/SKILL.md",
                   "~/.codex/AGENTS.md"]
 

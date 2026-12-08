@@ -46,6 +46,8 @@ Orca runs agents as supervised workers in terminals and chats, with its own `orc
 
 - **Start:** write the brief to a file, then `orca orchestration worker-start --agent <agent> --model <model> --effort <effort> --worktree current --spec-file <brief>`, with the role's values from `roles.toml`. Always pass `--model` and `--effort`. Orca doesn't check that a model exists: a missing one shows up as an `agent_readiness` timeout, which is incomplete, not a reason to switch model.
 - **Follow up:** `orca orchestration send --to dispatch:<id> --subject <topic> --body-file <file>`; read output with `worker-read`.
+- **Questions from a worker:** a builder's `NEEDS_DECISION` question may come as an Orca `ask`. Answer it with `reply` only when the answer follows from `decisions.md` or the user's instructions. Otherwise ask the user first.
+- **Workspaces:** `--worktree current` shares the dirty tree. Use `new-child` only for disjoint work. On a cross-repo ticket, each builder starts in its own repo's workspace (`--worktree path:<checkout>`, made with `orca worktree create`), never all in the orchestrator's.
 - **Finish:** Orca wakes the coordinator; end the turn and never poll.
 - **Nesting works:** a controller worker can start its own reviewer worker, and Orca records the reviewer as a child task and wakes the controller with its result.
 - **Hooks:** the `Bash` matcher already sees `orca` commands; `review-gate.py` reads a brief from `--spec`, `--body` or `--prompt` and from `--spec-file` or `--body-file`.
@@ -66,4 +68,4 @@ Orca runs agents as supervised workers in terminals and chats, with its own `orc
 
 ## Adapting to another host
 
-Map the three needs to its features, add any tool that carries a brief to the Claude hook matcher (and teach `review-gate.py` where the brief text is, as it does for the examples above), and keep the rules from `templates/CLAUDE.md`: the role's agent, model and effort named explicitly, no polling, and a timeout is never a result.
+Map the three needs to its features, add any tool that carries a brief to the Claude hook matcher (and teach `review-gate.py` where the brief text is, as it does for the examples above), and keep the rules from [`delegation.md`](../delegation.md): the role's agent, model and effort named explicitly, no polling, and a timeout is never a result.
