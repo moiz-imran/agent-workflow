@@ -1,8 +1,8 @@
 # Which agent takes each role. The playbook names roles only; this file names the agents.
 #
-#   agent   the CLI your host starts (claude, codex, gemini, …), as `--agent` takes it
+#   agent   the agent your host starts, as `--agent` takes it (claude, codex, antigravity, …)
 #   model   the model it runs
-#   effort  its default effort
+#   effort  optional: its default effort, for agents that take an effort flag
 #   efforts optional: other efforts the Orca workflow guard allows for this model
 #
 # pipeline.py builds every worker command from this file. The Orca workflow guard allows only the

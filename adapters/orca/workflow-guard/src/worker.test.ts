@@ -29,6 +29,12 @@ test('roles.toml is parsed', () => {
   assert.deepEqual(Object.keys(shipped), ['orchestrator', 'investigator', 'builder', 'review_controller', 'reviewer'])
 })
 
+test('effort is optional: a role without one parses, and no effort flag is added', () => {
+  const noEffort = parseRoles('[builder]\nagent = "claude"\nmodel = "claude-opus-5-5"\n')
+  assert.deepEqual(noEffort.builder, { agent: 'claude', model: 'claude-opus-5-5' })
+  assert.equal(checkLaunch('claude', 'claude --model claude-opus-5-5', noEffort), null)
+})
+
 test('codex: a model, effort or tier outside roles.toml is denied', () => {
   assert.ok('deny' in (checkLaunch('codex', 'codex -m gpt-6.1-terra', roles) ?? {}))
   assert.ok('deny' in (checkLaunch('codex', 'codex -c model_reasoning_effort="high"', roles) ?? {}))

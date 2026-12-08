@@ -28,7 +28,7 @@ Which agent takes which role is not a host matter: [`bin/roles.toml`](../bin/rol
   ```
   Use `-s workspace-write` only for an assigned write.
 - **Claude children** (any role `roles.toml` gives to `claude`): the `Agent` tool with a fresh general-purpose agent on the role's model. Claude Code subagents can't start their own subagents, so a review controller started this way starts its reviewer from the shell: `codex exec` above, or `claude -p --model <model>` when the reviewer is Claude.
-- **Hooks:** `templates/settings.json` into `~/.claude/settings.json` and `templates/codex-hooks.json` into `~/.codex/hooks.json`. The `Bash` matcher covers pushes, test runs and any CLI that starts workers.
+- **Hooks:** `templates/settings.json` into `~/.claude/settings.json` and `templates/codex-hooks.json` into `~/.codex/hooks.json`. For Antigravity (`agy`), merge `templates/agy-hooks.json` into `~/.gemini/config/hooks.json`. Its `run_command` matcher sends shell commands to the same gate. The `Bash` matcher covers pushes, test runs and any CLI that starts workers.
 
 ## Example: T3 Code
 

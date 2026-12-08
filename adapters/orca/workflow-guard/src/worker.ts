@@ -9,7 +9,7 @@ import type { OrcaWorkerApi } from 'orca/worker'
 const ROLES_FILE = join(homedir(), 'agent-workflow', 'bin', 'roles.toml')
 const STATUS_LOG = join(homedir(), 'agent-workflow', 'agent-status.ndjson')
 
-export type Role = { agent: string; model: string; effort: string; efforts?: string[] }
+export type Role = { agent: string; model: string; effort?: string; efforts?: string[] }
 export type Roles = Record<string, Role>
 
 /** shortcut: reads only `[section]` and `key = "text"` or `key = ["text", …]` lines, the shape roles.toml uses. */
@@ -23,7 +23,7 @@ export function parseRoles(text: string): Roles {
     const kv = cur && line.match(/^(\w+)\s*=\s*(.+)$/)
     if (kv) cur![kv[1]] = kv[2].startsWith('[') ? [...kv[2].matchAll(/"([^"]*)"/g)].map((m) => m[1]) : kv[2].replace(/^"|"$/g, '')
   }
-  return Object.fromEntries(Object.entries(roles).filter(([, r]) => r.agent && r.model && r.effort)) as Roles
+  return Object.fromEntries(Object.entries(roles).filter(([, r]) => r.agent && r.model)) as Roles
 }
 
 function loadRoles(): Roles {
@@ -68,9 +68,9 @@ export function checkLaunch(agent: string, command: string, roles: Roles = loadR
   const fx = EFFORT[agent]
   if (fx) {
     const e = fx.read(command)
-    const allowed = [...new Set(use.flatMap((r) => [r.effort, ...(r.efforts ?? [])]))]
+    const allowed = [...new Set(use.flatMap((r) => [r.effort ?? [], ...(r.efforts ?? [])].flat()))]
     if (e && !allowed.includes(e)) return { deny: `${agent} effort ${e} isn't allowed for ${m ?? models[0]}; use ${allowed.join(' or ')}.` }
-    if (!e) add.push(fx.add(use[0].effort))
+    if (!e && use[0].effort) add.push(fx.add(use[0].effort))
   }
   return add.length ? { command: addArgs(command, agent, add.join(' ')) } : null
 }

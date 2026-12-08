@@ -85,7 +85,7 @@ You need the agents your `roles.toml` names, Git, and Python 3.11 or newer. My d
    ```sh
    for d in ~/.claude/skills ~/.codex/skills; do mkdir -p $d && cp -R ~/agent-workflow/skills/* $d/; done
    ```
-5. **Add the hooks.** Merge the `hooks` block from [`templates/settings.json`](templates/settings.json) into `~/.claude/settings.json` and [`templates/codex-hooks.json`](templates/codex-hooks.json) into `~/.codex/hooks.json`. Don't replace your files. Another agent needs `review-gate.py` as its own pre-tool hook, or its pushes aren't gated. Then check the gate:
+5. **Add the hooks.** Merge the `hooks` block from [`templates/settings.json`](templates/settings.json) into `~/.claude/settings.json` and [`templates/codex-hooks.json`](templates/codex-hooks.json) into `~/.codex/hooks.json`. For Antigravity, merge [`templates/agy-hooks.json`](templates/agy-hooks.json) into `~/.gemini/config/hooks.json`. Don't replace your files. Another agent needs `review-gate.py` as its own pre-tool hook, or its pushes aren't gated. Then check the gate:
    ```sh
    python3 -I ~/agent-workflow/bin/review-gate.py test
    ```
