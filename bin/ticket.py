@@ -65,7 +65,7 @@ def working_tree(cwd):
         env = {**os.environ, "GIT_INDEX_FILE": str(idx)}
         real = Path(git(cwd, "rev-parse", "--path-format=absolute", "--git-path", "index"))
         if real.exists():
-            shutil.copyfile(real, idx)
+            shutil.copy2(real, idx)
         else:
             git(cwd, "read-tree", "HEAD", env=env)
         git(cwd, "add", "-A", env=env)
