@@ -1,14 +1,16 @@
 # Orca adapters
 
-Three Orca plugins and the precheck script for the workflow's Orca automations.
+Three Orca plugins and helper scripts for Orca hooks and automations.
 They show one way to adapt the workflow to an orchestrator app. [`docs/hosts.md`](../../docs/hosts.md) describes the Orca route itself.
 
 | Path | What it is |
 |---|---|
 | [`difftour/`](difftour/README.md) | A custom editor for the review guide that `review-gate.py guide` writes. It shows one stop per file, and saves line comments and a verdict back to the file. |
-| [`workflow-guard/`](workflow-guard/) | Hooks every agent launch and enforces [`bin/roles.toml`](../../bin/roles.toml). It refuses a model or effort no role allows, and the Codex Fast tier. It adds a missing model or effort, and refuses a prompt that makes any agent but `review_controller`'s the review controller. It logs agent status changes. |
+| [`workflow-guard/`](workflow-guard/) | Hooks every agent launch and enforces [`bin/roles.toml`](../../bin/roles.toml) (plus optional `roles.local.toml`). It refuses a model or effort no role allows, and the Codex Fast tier. It adds a missing model or effort, and refuses a prompt that makes any agent but `review_controller`'s the review controller. It logs agent status changes. |
 | [`ticket-board/`](ticket-board/) | A read-only panel. It shows each open ticket's phase, why it stopped, and its review rounds per repo, from `pipeline.py status`. |
 | [`due.py`](due.py) | Prechecks for the automations below. It exits 0 when there is work and 1 when there is none. |
+| [`pr-review-tab.py`](pr-review-tab.py) | `UserPromptSubmit` hook that renames standalone PR review chats in Orca to `PR Review #<n>`. |
+| [`worker-settings.py`](worker-settings.py) | Generates gitignored `bin/worker-settings.json` to keep unused skills off for worker launches. |
 
 ## Install a plugin
 
@@ -29,7 +31,7 @@ Orca asks you to approve the plugin's fingerprint on install.
 The plugins expect this repo at `~/agent-workflow`.
 
 - Workflow Guard appends status changes to `~/agent-workflow/agent-status.ndjson`. Change `STATUS_LOG` in `src/worker.ts` to log elsewhere.
-- Workflow Guard reads `~/agent-workflow/bin/roles.toml` at each launch. Change the roles there, not in the plugin. It leaves alone an agent with no role. It can read and add effort only for `claude` and `codex`, so for another agent it checks the model only. Without the file it lets every launch through.
+- Workflow Guard reads `~/agent-workflow/bin/roles.toml` (and optional `roles.local.toml`) at each launch. Change the roles there, not in the plugin. It leaves alone an agent with no role. It can read and add effort only for `claude` and `codex`, so for another agent it checks the model only. Without the file it lets every launch through.
 - Ticket Board runs `pipeline.py status`, `git`, `gh` and `orca`. It reads these environment variables, with the defaults shown:
 
 | Variable | Default |
@@ -56,7 +58,7 @@ Create each one with `orca automations create`, or in the Orca app.
 | Human review rows | weekday evenings | `python3 -I ~/agent-workflow/adapters/orca/due.py human-rows` | Runs `due.py human-rows --list`. Adds one `human` row per event with `outcomes.py add`, as the playbook's human review step describes. |
 
 The human-rows check needs no `--mark`. The rows it adds close it.
-`due.py` maps short repo names to long ones through `REPO_ALIASES`. It is empty here. Add entries when `outcomes.csv` and GitHub name a repo differently.
+`due.py` maps short repo names to long ones through `REPO_ALIASES` or `[repo_aliases]` in `bin/gates.local.toml`. Both are empty by default. Add entries to `bin/gates.local.toml` when `outcomes.csv` and GitHub name a repo differently.
 
 ```sh
 python3 -I due.py test     # self-check

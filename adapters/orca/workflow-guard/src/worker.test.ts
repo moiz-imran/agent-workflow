@@ -26,7 +26,15 @@ test('roles.toml is parsed', () => {
   assert.deepEqual(roles.reviewer, { agent: 'codex', model: 'gpt-6.2-sol', effort: 'medium', efforts: ['low'] })
   assert.equal(roles.builder.efforts?.[0], 'high')
   const shipped = parseRoles(readFileSync(new URL('../../../../bin/roles.toml', import.meta.url), 'utf8'))
-  assert.deepEqual(Object.keys(shipped), ['orchestrator', 'investigator', 'builder', 'review_controller', 'reviewer'])
+  assert.deepEqual(Object.keys(shipped), ['orchestrator', 'planner', 'investigator', 'builder', 'review_controller', 'reviewer'])
+})
+
+test('roles.local.toml overlay merges sections, clears empty effort and extends efforts', () => {
+  const merged = parseRoles(
+    '[planner]\nagent = "codex"\nmodel = "m1"\neffort = "medium"\nefforts = ["low"]\n',
+    '[planner]\nmodel = "m2"\neffort = ""\nefforts = ["low", "high"]\n'
+  )
+  assert.deepEqual(merged.planner, { agent: 'codex', model: 'm2', efforts: ['low', 'high'] })
 })
 
 test('effort is optional: a role without one parses, and no effort flag is added', () => {

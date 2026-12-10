@@ -40,6 +40,8 @@ from pathlib import Path
 RAISED = re.compile(r"\*\*(F[\w-]*\d[\w-]*)\b[^*\n]*?\b(Blocking|Should-fix|CRITICAL)\b", re.IGNORECASE)
 CLOSED = re.compile(r"\b(F[\w-]*\d[\w-]*(?:\s*[/,]\s*F[\w-]*\d[\w-]*)*)\b[^.\n]{0,80}?"
                     r"\b(closed|resolved|fixed|withdrawn|superseded|verified)\b", re.IGNORECASE)
+# The "Closed: F1, F2" line pipeline.py record-review writes.
+CLOSED_LIST = re.compile(r"^Closed:\s*(F[\w-]*\d[\w-]*(?:\s*,\s*F[\w-]*\d[\w-]*)*)", re.MULTILINE)
 CLEAN = re.compile(r"^(?:- )?(?:\*\*)?CLEAN\b", re.MULTILINE)
 ROUND = re.compile(r"^## Round (\d+)", re.MULTILINE)
 SEVERE = re.compile(r"\b(Blocking|Should-fix|CRITICAL)\b", re.IGNORECASE)
@@ -88,7 +90,7 @@ def open_findings(text):
     last = {}
     for m in RAISED.finditer(body):
         last[m[1]] = ("open", m.start(), m[2])
-    for m in CLOSED.finditer(body):
+    for m in [*CLOSED.finditer(body), *CLOSED_LIST.finditer(body)]:
         for f in re.findall(r"F[\w-]*\d[\w-]*", m[1]):
             if f in last and m.start() > last[f][1]:
                 last[f] = ("closed", m.start(), last[f][2])
@@ -118,6 +120,10 @@ def receipt_state(folder, name, tree):
     if not f.exists():
         return "no checks receipt"
     r = json.loads(f.read_text())
+    if r.get("partial"):
+        return "checks receipt is partial (--only); run full checks.py"
+    if r.get("tree_drifted"):
+        return "working tree changed during checks.py; rerun checks.py"
     if r.get("tree") != tree:
         return f"checks receipt is for older code ({r.get('tree', '?')[:12]}, {r.get('at', '?')}); rerun checks.py"
     return None if r.get("ok") else f"checks failed on the current code ({r.get('new_failures')} new): see {f}"

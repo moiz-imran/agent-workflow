@@ -1,4 +1,5 @@
 # Which repos the workflow gates (review-gate.py: push, full-pytest and review-brief gates).
+# Put private overrides in gates.local.toml (gitignored); list values extend these defaults.
 # Patterns are fnmatch globs. An origin is host/owner/repo in lower case, e.g. "github.com/some-org/*".
 
 # Every repo with an origin is gated, minus the ignores below.
@@ -11,3 +12,5 @@ ignore_paths = []   # checkout folders, ~ allowed
 ticket = '^[A-Z][A-Z0-9]+-\d+(-[\w-]+)?$'   # ABC-123, or ABC-123-<suffix> for a side folder
 # A review brief names one of these skills; the hook checks `ticket.py ready` before letting it through.
 review_skills = ["review-loop"]
+# Origins where branches built on origin/release/* pass the push gate without a review receipt.
+unreviewed_release_picks = []

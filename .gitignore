@@ -3,15 +3,23 @@ __pycache__/
 .DS_Store
 
 # Private, per-machine state: never published
-/clients/*/evidence/
-/clients/*/tickets/
-/clients/*/outcomes.csv
+/clients/*
+!/clients/example/
+/bin/*.local.toml
+/bin/worker-settings.json
 /outcomes.csv
+/usage.csv
+/agent-status.ndjson
 /gate-overrides.log
 /eval-cases/
 /drafts/
+/.state/
+/probe/
+/.leak-patterns
 *.bak-*
 
 # Local env and tool caches
 .env*
 .ruff_cache/
+/.deepeval/
+/.pytest_cache/

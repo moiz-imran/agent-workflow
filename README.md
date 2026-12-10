@@ -115,7 +115,13 @@ Ask your orchestrator for something real in a gated repo, for example: *"ABC-12:
 
 ## Keep private things private
 
-Ticket folders, evidence archives, client add-ons with real names, and `outcomes.csv` stay on your machine. The `.gitignore` excludes the archive folders; keep anything client-specific out of a public fork.
+Ticket folders, evidence archives, client add-ons with real names, and `outcomes.csv` stay on your machine. Put private config overrides in `bin/gates.local.toml`, `bin/checks.local.toml`, and `bin/roles.local.toml`. The `.gitignore` file excludes those overrides, runtime state, and `clients/*` except `clients/example/`.
+
+To block private strings before a commit, enable `.githooks` and list one regex or literal per line in `.leak-patterns`:
+
+```sh
+git config core.hooksPath .githooks
+```
 
 ## Development
 

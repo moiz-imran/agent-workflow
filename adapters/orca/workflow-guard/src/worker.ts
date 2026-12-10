@@ -1,5 +1,6 @@
 // Workflow rules CLAUDE.md can only ask for, enforced on every Orca launch and prompt.
-// The policy is ~/agent-workflow/bin/roles.toml: the models each agent may run, their efforts, and who controls review.
+// The policy is ~/agent-workflow/bin/roles.toml (+ optional roles.local.toml): the models each agent may run,
+// their efforts, and who controls review.
 import { appendFile } from 'node:fs/promises'
 import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -7,28 +8,70 @@ import { join } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
 
 const ROLES_FILE = join(homedir(), 'agent-workflow', 'bin', 'roles.toml')
+const ROLES_LOCAL_FILE = join(homedir(), 'agent-workflow', 'bin', 'roles.local.toml')
 const STATUS_LOG = join(homedir(), 'agent-workflow', 'agent-status.ndjson')
 
 export type Role = { agent: string; model: string; effort?: string; efforts?: string[] }
 export type Roles = Record<string, Role>
 
-/** shortcut: reads only `[section]` and `key = "text"` or `key = ["text", …]` lines, the shape roles.toml uses. */
-export function parseRoles(text: string): Roles {
-  const roles: Record<string, Record<string, unknown>> = {}
+function parseSections(text: string): Record<string, Record<string, unknown>> {
+  const sections: Record<string, Record<string, unknown>> = {}
   let cur: Record<string, unknown> | null = null
   for (const raw of text.split('\n')) {
     const line = raw.replace(/#.*$/, '').trim()
     const sec = line.match(/^\[([\w.-]+)\]$/)
-    if (sec) cur = roles[sec[1]] = {}
+    if (sec) cur = sections[sec[1]] = {}
     const kv = cur && line.match(/^(\w+)\s*=\s*(.+)$/)
     if (kv) cur![kv[1]] = kv[2].startsWith('[') ? [...kv[2].matchAll(/"([^"]*)"/g)].map((m) => m[1]) : kv[2].replace(/^"|"$/g, '')
   }
-  return Object.fromEntries(Object.entries(roles).filter(([, r]) => r.agent && r.model)) as Roles
+  return sections
+}
+
+function mergeSections(
+  base: Record<string, Record<string, unknown>>,
+  local: Record<string, Record<string, unknown>>
+): Record<string, Record<string, unknown>> {
+  const out: Record<string, Record<string, unknown>> = {}
+  for (const [k, v] of Object.entries(base)) out[k] = { ...v }
+  for (const [sec, fields] of Object.entries(local)) {
+    const merged: Record<string, unknown> = { ...(out[sec] ?? {}) }
+    for (const [k, v] of Object.entries(fields)) {
+      if (Array.isArray(v) && Array.isArray(merged[k])) {
+        const list = [...(merged[k] as unknown[])]
+        for (const item of v) if (!list.includes(item)) list.push(item)
+        merged[k] = list
+      } else {
+        merged[k] = v
+      }
+    }
+    out[sec] = merged
+  }
+  return out
+}
+
+/** shortcut: reads only `[section]` and `key = "text"` or `key = ["text", …]` lines, the shape roles.toml uses. */
+export function parseRoles(text: string, localText?: string): Roles {
+  const raw = localText ? mergeSections(parseSections(text), parseSections(localText)) : parseSections(text)
+  const out: Roles = {}
+  for (const [k, v] of Object.entries(raw)) {
+    if (!v.agent || !v.model) continue
+    const role: Record<string, unknown> = { ...v }
+    if (role.effort === '') delete role.effort
+    out[k] = role as Role
+  }
+  return out
 }
 
 function loadRoles(): Roles {
   try {
-    return parseRoles(readFileSync(ROLES_FILE, 'utf8'))
+    const base = readFileSync(ROLES_FILE, 'utf8')
+    let local: string | undefined
+    try {
+      local = readFileSync(ROLES_LOCAL_FILE, 'utf8')
+    } catch {
+      local = undefined
+    }
+    return parseRoles(base, local)
   } catch {
     return {}
   }

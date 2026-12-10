@@ -32,7 +32,8 @@ Do not run the live eval commands (`--live`). They need signed-in agents and spe
 - Standard library only. Do not add third-party dependencies.
 - Do not edit `eval/v1/`. It is pinned so eval results stay comparable.
 - Do not fix the code under `eval/cases/`. Those bugs are planted on purpose.
-- Keep client names, ticket folders and other private data out of the repo.
+- Keep client names, ticket folders and other private data out of the repo. Put personal config in gitignored `bin/*.local.toml` files.
+- Enable the pre-commit leak guard with `git config core.hooksPath .githooks` and list private patterns in a local `.leak-patterns` file.
 
 [AGENTS.md](AGENTS.md) has the full conventions. It applies to people as well as agents.
 

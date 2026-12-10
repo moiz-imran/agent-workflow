@@ -31,7 +31,37 @@ COMBINED = HOME / "outcomes.csv"
 OUT = HOME / "probe"
 LEGACY_CLEAN = {"CLEAN", "APPROVE", "approved", "approve"}  # pre-2026-11-19 round labels
 SKILLS = Path.home() / ".codex" / "skills"
-REVIEWER = tomllib.loads((Path(__file__).resolve().parent / "roles.toml").read_text())["reviewer"]
+
+
+def merge_toml(base, local):
+    """Merge local TOML overlay into base: dicts merge recursively, lists extend without duplicates."""
+    out = dict(base)
+    for k, v in local.items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = merge_toml(out[k], v)
+        elif isinstance(v, list) and isinstance(out.get(k), list):
+            merged = list(out[k])
+            for item in v:
+                if item not in merged:
+                    merged.append(item)
+            out[k] = merged
+        else:
+            out[k] = v
+    return out
+
+
+def load_toml(path):
+    """Load `<name>.toml` and merge sibling `<name>.local.toml` if present."""
+    p = Path(path)
+    data = tomllib.loads(p.read_text()) if p.exists() else {}
+    if not p.name.endswith(".local.toml"):
+        local = p.with_suffix(".local.toml")
+        if local.exists():
+            data = merge_toml(data, tomllib.loads(local.read_text()))
+    return data
+
+
+REVIEWER = load_toml(Path(__file__).resolve().parent / "roles.toml")["reviewer"]
 
 
 def num(v):
@@ -196,6 +226,12 @@ def test():
         materialize(str(repo), base, tree, wt)
         assert (Path(wt) / "a.py").read_text() == "new\n" and (Path(wt) / "b.py").exists()
         assert "b.py" in subprocess.run(["git", "-C", wt, "diff", "--stat", base], check=False, capture_output=True, text=True).stdout
+    with tempfile.TemporaryDirectory() as d:
+        rd = Path(d)
+        (rd / "roles.toml").write_text('[reviewer]\nagent = "codex"\nmodel = "m1"\nefforts = ["low"]\n')
+        (rd / "roles.local.toml").write_text('[reviewer]\nmodel = "m2"\nefforts = ["low", "high"]\n')
+        merged = load_toml(rd / "roles.toml")["reviewer"]
+        assert merged == {"agent": "codex", "model": "m2", "efforts": ["low", "high"]}, merged
     print("probe.py: ok")
 
 
