@@ -119,7 +119,7 @@ export function checkLaunch(agent: string, command: string, roles: Roles = loadR
 }
 
 export default function activate(orca: OrcaWorkerApi): void {
-  // Both hooks decide synchronously: an await before returning could turn a deny into a pass.
+  // The hook decides synchronously: an await before returning could turn a deny into a pass.
   orca.hooks.on('agent.launch.before', (event, next) => {
     const d = checkLaunch(event.agent, event.command)
     if (!d) return
