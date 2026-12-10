@@ -2,13 +2,15 @@
 // The policy is ~/agent-workflow/bin/roles.toml (+ optional roles.local.toml): the models each agent may run,
 // and their efforts.
 import { appendFile } from 'node:fs/promises'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
 
 const ROLES_FILE = join(homedir(), 'agent-workflow', 'bin', 'roles.toml')
 const ROLES_LOCAL_FILE = join(homedir(), 'agent-workflow', 'bin', 'roles.local.toml')
+// Lean worker profile: hides unused skills and claude.ai connectors. Chat sessions are not hooked.
+const WORKER_SETTINGS = join(homedir(), 'agent-workflow', 'bin', 'worker-settings.json')
 const STATUS_LOG = join(homedir(), 'agent-workflow', 'agent-status.ndjson')
 
 export type Role = { agent: string; model: string; effort?: string; efforts?: string[] }
@@ -86,9 +88,12 @@ const EFFORT: Record<string, { read: (c: string) => string | undefined; add: (e:
     read: (c) => flag(c, /model_reasoning_effort\s*=\s*(\S+)/) ?? flag(c, /(?:^|\s)--reasoning-effort[=\s]+(\S+)/),
     add: (e) => `-c model_reasoning_effort="${e}"`
   },
-  claude: { read: (c) => flag(c, /(?:^|\s)--effort[=\s]+(\S+)/), add: (e) => `--effort ${e}` }
+  claude: { read: (c) => flag(c, /(?:^|\s)--effort[=\s]+(\S+)/), add: (e) => `--effort ${e}` },
+  antigravity: { read: (c) => flag(c, /(?:^|\s)--effort[=\s]+(\S+)/), add: (e) => `--effort ${e}` }
 }
 const MODEL_FLAG: Record<string, string> = { codex: '-m' }
+// The command word when it differs from Orca's agent id.
+const BIN: Record<string, string> = { antigravity: 'agy' }
 // Insert args right after the agent's own word, so a wrapping `env … claude` keeps working.
 const addArgs = (c: string, agent: string, args: string) =>
   c.replace(new RegExp(`(^|\\s|/)(${agent})(?=\\s|$)`), `$1$2 ${args}`)
@@ -96,7 +101,7 @@ const addArgs = (c: string, agent: string, args: string) =>
 export type Decision = { deny: string } | { command: string } | null
 
 /** null = leave the launch alone. An agent with no role in roles.toml is left alone. */
-export function checkLaunch(agent: string, command: string, roles: Roles = loadRoles()): Decision {
+export function checkLaunch(agent: string, command: string, roles: Roles = loadRoles(), settings = WORKER_SETTINGS): Decision {
   const mine = Object.values(roles).filter((r) => r.agent === agent)
   if (!mine.length) return null
   const models = [...new Set(mine.map((r) => r.model))]
@@ -112,10 +117,11 @@ export function checkLaunch(agent: string, command: string, roles: Roles = loadR
   if (fx) {
     const e = fx.read(command)
     const allowed = [...new Set(use.flatMap((r) => [r.effort ?? [], ...(r.efforts ?? [])].flat()))]
-    if (e && !allowed.includes(e)) return { deny: `${agent} effort ${e} isn't allowed for ${m ?? models[0]}; use ${allowed.join(' or ')}.` }
+    if (e && allowed.length && !allowed.includes(e)) return { deny: `${agent} effort ${e} isn't allowed for ${m ?? models[0]}; use ${allowed.join(' or ')}.` }
     if (!e && use[0].effort) add.push(fx.add(use[0].effort))
   }
-  return add.length ? { command: addArgs(command, agent, add.join(' ')) } : null
+  if (agent === 'claude' && !/(?:^|\s)'?--settings\b/.test(command) && existsSync(settings)) add.push(`--settings '${settings}'`)
+  return add.length ? { command: addArgs(command, BIN[agent] ?? agent, add.join(' ')) } : null
 }
 
 export default function activate(orca: OrcaWorkerApi): void {

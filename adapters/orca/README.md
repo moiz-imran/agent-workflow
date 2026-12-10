@@ -6,7 +6,7 @@ They show one way to adapt the workflow to an orchestrator app. [`docs/hosts.md`
 | Path | What it is |
 |---|---|
 | [`difftour/`](difftour/README.md) | A custom editor for the review guide that `review-gate.py guide` writes. It shows one stop per file, and saves line comments and a verdict back to the file. |
-| [`workflow-guard/`](workflow-guard/) | Hooks every agent launch and enforces [`bin/roles.toml`](../../bin/roles.toml) (plus optional `roles.local.toml`). It refuses a model or effort no role allows, and the Codex Fast tier. It adds a missing model or effort. It logs agent status changes. |
+| [`workflow-guard/`](workflow-guard/) | Hooks every agent launch and enforces [`bin/roles.toml`](../../bin/roles.toml) (plus optional `roles.local.toml`). It refuses a model or effort no role allows, and the Codex Fast tier. It adds a missing model or effort, and adds `--settings bin/worker-settings.json` to Claude launches when that file exists. It runs `antigravity` launches as `agy`. It logs agent status changes. |
 | [`ticket-board/`](ticket-board/) | A read-only panel. It shows each open ticket's phase, why it stopped, and its review rounds per repo, from `pipeline.py status`. |
 | [`due.py`](due.py) | Prechecks for the automations below. It exits 0 when there is work and 1 when there is none. |
 | [`pr-review-tab.py`](pr-review-tab.py) | `UserPromptSubmit` hook that renames standalone PR review chats in Orca to `PR Review #<n>`. |
