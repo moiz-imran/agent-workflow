@@ -57,13 +57,16 @@ Return compact evidence-backed findings and one JSON summary; omit the walkthrou
 
 ## Workflow
 
-**A reviewer worker does the review in standalone mode too, unless the user says otherwise in this request.** It may have no network, so you do the fetching: steps 1, 3 and 4, writing the diff, file list, prior reviews and replies, and design-doc excerpts (with page versions) to a scratch file, and running `git fetch origin <head SHA>` in a local checkout of the repo. Then one read-only worker, started as the `reviewer` role in `~/agent-workflow/bin/roles.toml` through the route `~/agent-workflow/delegation.md` gives for this host, does steps 2 and 5 from that file and `git show <head SHA>:<path>` (an exception to the local-read guardrail). The brief names the PR, head and base SHAs, checkout, scratch file, add-on path and any `Related:` checkouts. Check its findings against the cited code, then do steps 6 and 7 yourself; the worker never writes to GitHub. If the reviewer's agent is unavailable or the delegation fails, stop and tell the user. Internal mode is unaffected.
+**A reviewer worker does the review in standalone mode too, unless the user says otherwise in this request.** It may have no network, so you do the fetching: steps 1, 3 and 4, writing the diff, file list, prior reviews and replies, and design-doc excerpts (with page versions) to a scratch file, and running `git fetch origin <head SHA>` in a local checkout of the repo. Then one read-only worker, started as the `reviewer` role in `~/agent-workflow/bin/roles.toml` through the route `~/agent-workflow/delegation.md` gives for this host, does steps 2 and 5 from that file and `git show <head SHA>:<path>` (an exception to the local-read guardrail). The brief names the PR, head and base SHAs, checkout, scratch file, add-on path and any `Related:` checkouts. Check its findings against the cited code. Apply the realistic-path bar and the re-review rules in step 4 to each finding, and drop each finding that fails them. List the dropped findings with a one-line reason in chat, never on GitHub. Then do steps 6 and 7 yourself; the worker never writes to GitHub. If the reviewer's agent is unavailable or the delegation fails, stop and tell the user. Internal mode is unaffected.
 
 ### 1. Resolve the PR
 - A number or URL given: use it. A bare number uses `gh repo view --json nameWithOwner --jq '.nameWithOwner'`; a short `repo#number` maps through the add-on's repo table.
 - No argument: `gh pr view --json number,url`. If ambiguous, ask (manual) or report incomplete (internal).
 - Record `review_repo` and `review_number`. Fetch `gh api "repos/$review_repo/pulls/$review_number"`; record `.head.sha`, `.base.sha`, `.head.repo.full_name`, `.base.repo.full_name`. Source reads use the head repository (forks included); review operations use the base repository.
 - Confirm the resolved `owner/repo#number` in one line before heavy work.
+- **Name the thread in this step (manual mode only), on re-reviews too.** The name is `PR Review #<n>: <short subject>`.
+  - In T3 Code, load `select:mcp__t3-code__link_pull_request,mcp__t3-code__t3_thread_update`. Call `link_pull_request` with the PR URL and rename the thread. If the tools don't load after a retry, say so and continue.
+  - In Orca (`ORCA_AGENT_SESSION_ID` is set), run `orca chat rename --name "PR Review #<n>: <short subject>"`.
 
 ### 2. Load the conventions
 Read the standards layers above at the recorded head:
@@ -88,7 +91,7 @@ gh api --paginate "repos/$review_repo/pulls/$review_number/comments?per_page=100
 gh api --paginate "repos/$review_repo/issues/$review_number/comments?per_page=100"
 ```
 
-Engage with developer replies and verify earlier fixes before repeating a finding. Re-fetch metadata before returning or posting; changed SHAs need refreshed evidence, never mixed revisions.
+Engage with developer replies and verify earlier fixes before repeating a finding. A finding fixed as it asked is closed. A new concern about that fix is a new finding and must pass the realistic-path bar on its own. Do not ask the reviewer worker to look again at a closed finding. Re-fetch metadata before returning or posting; changed SHAs need refreshed evidence, never mixed revisions.
 
 ### 5. Review
 Cover the dimensions below, the standards layers and the design docs. For each finding: **file:line**, **severity**, one sentence on why it matters (citing the doc or rule), and a concrete **fix**.

@@ -62,7 +62,7 @@ The gatherer fetches the diff itself (`gh pr diff`, pinned to the recorded head 
 
 **Blank:** the gatherer runs `git log main...HEAD --oneline` and `git diff main...HEAD`.
 
-**Link the PR (manual PR mode only, same turn as `gh pr view`, re-reviews too).** If your host can link a PR to the thread, do it here; otherwise skip this step.
+**Link the PR (manual PR mode only, same turn as `gh pr view`, re-reviews too).** In T3 Code, load `select:mcp__t3-code__link_pull_request,mcp__t3-code__t3_thread_update`, call `link_pull_request` with the PR URL and rename the thread `PR Review #<n>: <short subject>`. In the Claude desktop app, use `mcp__ccd_pr__get_status` and `mcp__ccd_pr__bind_pr` instead. In Orca (`ORCA_AGENT_SESSION_ID` is set), run `orca chat rename --name "PR Review #<n>: <short subject>"`. If the tools don't load after one retry, say so and continue. On another host that can link a PR to the thread, do it here; otherwise skip this step.
 
 ## Re-review: read the previous round
 
@@ -76,6 +76,9 @@ gh api repos/{owner}/{repo}/pulls/<n>/comments --jq '.[] | {path, line, in_reply
 - Fixed: verify and drop it.
 - Disagreed or explained: treat as context; re-raise only if the reasoning is factually wrong, and say why.
 - No reply and not fixed: re-raise, marked `(unaddressed from previous round)`.
+- Fixed as the finding asked: closed. A new concern about that fix is a new finding and must pass the realistic-path bar on its own.
+
+When you brief the gatherer for a re-review, give it the prior findings and replies. Do not ask it to look again at a finding that is closed.
 
 ## Contracts with related repos
 
@@ -94,7 +97,7 @@ The gatherer runs all three angles and returns one combined finding set:
 
 1. **Quality:** the `code-review-and-quality` skill if installed, otherwise this repo's `review-rubric` skill (correctness, edge cases, error handling).
 2. **Standards:** both layers above, plus any checklist skill the add-on names.
-3. **Simplicity:** the `ponytail-review` skill if installed; otherwise a plain pass for code that can be deleted, reused or made shorter. Report these in plain terms, as what to cut and why; never name the tool.
+3. **Simplicity:** the `ponytail-review` skill if installed (in Codex, the newest `~/.claude/plugins/cache/ponytail/ponytail/*/skills/ponytail-review/SKILL.md`); otherwise a plain pass for code that can be deleted, reused or made shorter. Report these in plain terms, as what to cut and why; never name the tool.
 
 Coverage record: each skill and the path read; each standards doc with its line count and the lines read; head and base SHAs; each related repo's revision. A missing record, a skipped skill or a standards doc not read in full means `INCOMPLETE`.
 
@@ -113,11 +116,13 @@ One severity-ranked list under **Quality**, **Standards** and **Simplicity**, wi
 | Standards violations | n |
 | Simplicity flags | n |
 
-- **major WARN:** likely wrong behaviour on a realistic path, data loss, broken accessibility, a security or performance regression, or a standards break that causes one of those.
+- **major WARN:** likely wrong behaviour on a realistic path, data loss, broken accessibility (a break of a rule in baseline §7 or the repo layer's accessibility section), a security or performance regression, or a standards break that causes one of those.
 - **minor WARN:** works today but fragile, unclear or off-standard.
 - Standards and simplicity findings are WARNs, minor unless they meet the major bar. Nits never count; the add-on may name more nit rules.
 
 **Realistic-path bar:** Every **CRITICAL** and **major WARN** finding must have a trigger from real data, a published contract, or a normal user action. Do not raise a finding for synthetic inputs that no real backend or user can send. Do not raise a finding for a narrow race condition or a mid-write crash without a written requirement. If you cannot confirm whether a real source emits a shape, ask a **Question**. If tests already cover working code, report extra mutation-test variants as **Nit** at most. In `--internal` mode, do not raise speculative findings.
+
+**Check the gatherer's findings (manual PR mode only).** Before you print the verdict, apply the realistic-path bar and the re-review rules to each finding the gatherer returns. Drop each finding that fails them. List the dropped findings with a one-line reason in chat, never in the posted review.
 
 Applied in order:
 

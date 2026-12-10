@@ -14,10 +14,10 @@ Each ticket gets one folder outside every repo: `/tmp/<ticket>/`. Every agent on
 | `<repo>-round-<n>.diff` | `round.py save` / builder | The repair since the last reviewed snapshot: all a delta review reads besides the findings and the callers it touches. | — |
 | `<repo>-integrity.md` | `round.py save` | Leads for the reviewer when the baseline diff adds test skips or lint and type suppressions, removes tests or changes check config. Not findings. | — |
 | `briefs/` | `pipeline.py next` | The brief for each phase it starts, for example `review-<repo>-r3.md`. Add ticket-specific context below its header. | — |
-| `<repo>-review-ledger.md` | Review controller | One section per round: snapshot, scope, coverage, findings `F1`, `F2`… with outcomes, repairs and the checks receipt. | [review-ledger.md](../templates/review-ledger.md) |
-| `outcomes.csv` | Review controller, then orchestrator | One row per round, no header, written with `outcomes.py add`. The orchestrator adds a `human` row after PR review. | below |
+| `<repo>-review-ledger.md` | `pipeline.py record-review` | One section per round: snapshot, scope, coverage, findings `F1`, `F2`… with outcomes, repairs and the checks receipt. | [review-ledger.md](../templates/review-ledger.md) |
+| `outcomes.csv` | `pipeline.py record-review`, then orchestrator | One row per round, no header, written with `outcomes.py add`. The orchestrator adds a `human` row after PR review. | below |
 | `real-run.md` | Builder | The one real run before the final review (dev deploy, job run or smoke call): link and result. | — |
-| `review-guide.json` | Review controller | Reading order, decisions per file, checks and pushback for the self-review page. | [review-guide.json](../templates/review-guide.json) |
+| `review-guide.json` | Final reviewer | Reading order, decisions per file, checks and pushback for the self-review page. | [review-guide.json](../templates/review-guide.json) |
 | `review.html`, `pr.md` | `review-gate.py guide` | The self-review page and a PR description draft. | — |
 | `<checkout>/.orca/difftour/<ticket>.difftour.json` | `review-gate.py guide` | The same guide with every file's diff, for the Diff Tour plugin. Your line comments and verdict are saved back into it. It lives in the checkout, and git ignores it. | — |
 
