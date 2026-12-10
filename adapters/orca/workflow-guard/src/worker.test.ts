@@ -1,6 +1,9 @@
 import { readFileSync } from 'node:fs'
 import { assert, test } from 'orca/testing'
-import { checkLaunch, parseRoles } from './worker'
+import { checkLaunch as launch, parseRoles, type Roles } from './worker'
+
+const NONE = '/no/such/worker-settings.json'
+const checkLaunch = (agent: string, command: string, r: Roles) => launch(agent, command, r, NONE)
 
 // A fixed copy of the shipped roles.toml, so local edits to it can't change the tests.
 const roles = parseRoles(`
@@ -68,4 +71,25 @@ test('an agent with no role is left alone; two models for one agent must be name
   assert.deepEqual(checkLaunch('codex', 'codex -m gpt-6.2-terra', two), {
     command: 'codex -c model_reasoning_effort="medium" -m gpt-6.2-terra'
   })
+})
+
+test('claude: the lean worker settings are added once, only when the file exists', () => {
+  const m = "claude '--model' 'claude-opus-5-5' '--effort' 'medium'"
+  assert.deepEqual(launch('claude', m, roles, '/'), { command: `claude --settings '/' ${m.slice(7)}` })
+  assert.deepEqual(launch('claude', 'claude', roles, '/'), { command: "claude --model claude-opus-5-5 --effort medium --settings '/'" })
+  assert.equal(launch('claude', `${m} '--settings' '/x.json'`, roles, '/'), null)
+  assert.equal(launch('codex', 'codex -m gpt-6.2-sol -c model_reasoning_effort=medium', roles, '/'), null)
+})
+
+test('any agent can take a role: antigravity runs as agy, and effort is optional', () => {
+  const g = { builder: { agent: 'antigravity', model: 'gemini-4-carbon', effort: 'high' } }
+  assert.deepEqual(parseRoles('[builder]\nagent = "antigravity"\nmodel = "gemini-4-carbon"\n'), {
+    builder: { agent: 'antigravity', model: 'gemini-4-carbon' }
+  })
+  assert.deepEqual(checkLaunch('antigravity', 'agy', g), { command: 'agy --model gemini-4-carbon --effort high' })
+  assert.ok('deny' in (checkLaunch('antigravity', "agy '--model' 'gemini-4-neon'", g) ?? {}))
+  assert.ok('deny' in (checkLaunch('antigravity', "agy '--model' 'gemini-4-carbon' '--effort' 'low'", g) ?? {}))
+  const noEffort = { builder: { agent: 'antigravity', model: 'gemini-4-carbon' } }
+  assert.deepEqual(checkLaunch('antigravity', 'agy', noEffort), { command: 'agy --model gemini-4-carbon' })
+  assert.equal(checkLaunch('antigravity', "agy '--model' 'gemini-4-carbon' '--effort' 'low'", noEffort), null)
 })
