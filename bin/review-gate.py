@@ -18,7 +18,7 @@ archive: copy ticket scratch folders to ~/agent-workflow/clients/<origin owner>/
 guide --ticket T: render /tmp/T/review-guide.json + the diff into review.html and pr.md.
 test: run the parser self-check.
 
-ponytail: follows `cd` and `git -C`; a push or pytest hidden in a script, subshell, `env`/`timeout`
+shortcut: follows `cd` and `git -C`; a push or pytest hidden in a script, subshell, `env`/`timeout`
 wrapper or make target is not seen. The brief lines are trusted: leaving out `Final: yes` runs the
 non-final check.
 """
@@ -32,7 +32,6 @@ import subprocess
 import sys
 import tempfile
 import time
-import tomllib
 from fnmatch import fnmatch
 from pathlib import Path
 
@@ -40,35 +39,8 @@ HERE = Path(__file__).resolve().parent
 ROOT = Path.home() / "agent-workflow"
 SCRATCH = Path("/tmp").resolve()
 RECEIPTS = SCRATCH / "agent-review-receipts"
-
-
-def merge_toml(base, local):
-    """Merge local TOML overlay into base: dicts merge recursively, lists extend without duplicates."""
-    out = dict(base)
-    for k, v in local.items():
-        if isinstance(v, dict) and isinstance(out.get(k), dict):
-            out[k] = merge_toml(out[k], v)
-        elif isinstance(v, list) and isinstance(out.get(k), list):
-            merged = list(out[k])
-            for item in v:
-                if item not in merged:
-                    merged.append(item)
-            out[k] = merged
-        else:
-            out[k] = v
-    return out
-
-
-def load_toml(path):
-    """Load `<name>.toml` and merge sibling `<name>.local.toml` if present."""
-    p = Path(path)
-    data = tomllib.loads(p.read_text()) if p.exists() else {}
-    if not p.name.endswith(".local.toml"):
-        local = p.with_suffix(".local.toml")
-        if local.exists():
-            data = merge_toml(data, tomllib.loads(local.read_text()))
-    return data
-
+sys.path.insert(0, str(HERE))
+from checks import load_toml
 
 CONFIG = load_toml(HERE / "gates.toml")
 TICKET_DIR = re.compile(CONFIG.get("ticket", r"^[A-Z][A-Z0-9]+-\d+$"))
@@ -335,7 +307,7 @@ def changed_lines(text):
 def is_release_pick(cwd):
     """True when every new commit makes the same changes as a commit already on main.
 
-    ponytail: last 500 commits on origin/main; older picks need a review or a skip.
+    shortcut: last 500 commits on origin/main; older picks need a review or a skip.
     """
     def patches(*args):
         return subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True,
@@ -450,7 +422,7 @@ def receipt(ticket, scope="ticket"):
     ledger = folder / f"{repo}-review-ledger.md"
     others = sorted(folder.glob("*-review-ledger.md"))
     if not ledger.exists() and len(others) == 1:
-        ledger = others[0]  # ponytail: checkout folder name may differ from the ledger's repo name
+        ledger = others[0]  # shortcut: checkout folder name may differ from the ledger's repo name
     text = ledger.read_text() if ledger.exists() else ""
     why = ledger_problem(text, tree) if ledger.exists() else f"no ledger at {ledger}"
     if not why:
@@ -617,7 +589,7 @@ def guide(ticket):
     log = folder / "decisions.md"
     logged = parse_decisions(log.read_text()) if log.exists() else {}
     used = {x for f in g.get("order", []) for x in f.get("decisions", [])}
-    # ponytail: the guide's own list scopes the page; decisions.md only fills tagged ids it left out
+    # shortcut: the guide's own list scopes the page; decisions.md only fills tagged ids it left out
     # (one decisions.md can hold several branches' decisions, so never dump all of it)
     decisions = g.get("decisions") or logged
     decisions = {**decisions, **{k: logged[k] for k in sorted(used - set(decisions)) if k in logged}}
@@ -2111,21 +2083,6 @@ def selftest():
         (RECEIPTS / t).write_text(json.dumps({"repo": origin, "scope": "ticket"}))
         assert has_receipt(t, origin)
         RECEIPTS = old_rec
-        # .local.toml overlay: scalar override, list extension without duplicates, nested dict merge.
-        (tf / "gates.toml").write_text(
-            'ignore_origins = ["github.com/a/*"]\nreview_skills = ["review-loop"]\nticket = "^A"\n')
-        (tf / "gates.local.toml").write_text(
-            'ignore_origins = ["github.com/a/*", "github.com/b/*"]\n'
-            'review_skills = ["custom-review"]\n'
-            'unreviewed_release_picks = ["github.com/org/*"]\n'
-            'ticket = "^B"\n')
-        merged_gates = load_toml(tf / "gates.toml")
-        assert merged_gates == {
-            "ignore_origins": ["github.com/a/*", "github.com/b/*"],
-            "review_skills": ["review-loop", "custom-review"],
-            "unreviewed_release_picks": ["github.com/org/*"],
-            "ticket": "^B",
-        }, merged_gates
         (tf / "roles.toml").write_text(
             '[builder]\nagent = "claude"\nmodel = "m1"\nefforts = ["high"]\n[host]\nstart = "s"\n')
         (tf / "roles.local.toml").write_text(

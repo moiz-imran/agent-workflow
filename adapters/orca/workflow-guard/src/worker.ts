@@ -148,7 +148,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
   })
 
-  // ponytail: unbounded append-only log; rotate if it ever matters.
+  // shortcut: unbounded append-only log; rotate if it ever matters.
   orca.events.on('agent.status.changed', async (e) => {
     const row = { at: new Date(e.receivedAt).toISOString(), workspaceId: e.workspaceId, terminalId: e.terminalId, title: e.title, state: e.state }
     await appendFile(STATUS_LOG, JSON.stringify(row) + '\n').catch((err) => orca.log(`status log: ${err}`))

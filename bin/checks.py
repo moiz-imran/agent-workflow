@@ -11,7 +11,7 @@ failure is marked NEW or BASELINE. A BASELINE failure has the same signature on
 the base; a different message in the same test is NEW.
 
 Exit 0 when nothing NEW failed (or, without --base, nothing failed).
-ponytail: signatures drop line numbers and hex addresses; good enough to match the
+shortcut: signatures drop line numbers and hex addresses; good enough to match the
 same failure across commits, not a semantic diff.
 """
 import argparse
@@ -77,7 +77,7 @@ def link_node_modules(repo):
     if (repo / "node_modules").exists() or not (main / ".bin").is_dir():
         # An empty or missing install makes `npm run` fall back to global tools and report nonsense.
         sys.exit(f"no installed node_modules in {repo} or {main.parent}; run `npm ci` in {main.parent} first")
-    # ponytail: shares the main checkout's install; a branch that changes dependencies needs its own `npm ci`.
+    # shortcut: shares the main checkout's install; a branch that changes dependencies needs its own `npm ci`.
     (repo / "node_modules").symlink_to(main)
     print(f"linked {repo / 'node_modules'} -> {main}")
 
@@ -116,7 +116,7 @@ def export(cwd, ref, dest):
         with tarfile.open(fileobj=f) as tar:
             tar.extractall(dest, filter="data")
     # Untracked dependencies the commands need; without them every base check fails and hides new failures.
-    # ponytail: the checkout's installed node_modules, not the base's lockfile; a dependency bump shows up as NEW.
+    # shortcut: the checkout's installed node_modules, not the base's lockfile; a dependency bump shows up as NEW.
     for root in (Path(cwd), Path(git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir")).parent):
         if (root / "node_modules").is_dir() and not (dest / "node_modules").exists():
             (dest / "node_modules").symlink_to(root / "node_modules")
@@ -179,7 +179,7 @@ def select_tests(repo, changed, root):
         if name == "conftest":
             picked.update(t for t in tests if Path(t).parent.is_relative_to(Path(f).parent))
             continue
-        mod = f[:-3].replace("/", ".").removesuffix(".__init__").removeprefix("src.")  # ponytail: only the src/ layout; add more roots when a repo needs them
+        mod = f[:-3].replace("/", ".").removesuffix(".__init__").removeprefix("src.")  # shortcut: only the src/ layout; add more roots when a repo needs them
         parent, _, leaf = mod.rpartition(".")
         pats.append(re.compile(rf"\b{re.escape(mod)}\b(?!\.)"))  # a package change selects tests importing the package itself, not every submodule
         if parent:

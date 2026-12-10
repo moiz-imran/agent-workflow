@@ -23,7 +23,7 @@ Each repo gets its own builder, started in that repo's workspace (`--worktree pa
 Repos go one at a time in --repo order: build, review rounds, CLEAN, then the next repo's builder.
 List the repo whose contract the others consume first (backend before frontend).
 
-ponytail: prints commands instead of running them, because host --json ids are not a
+shortcut: prints commands instead of running them, because host --json ids are not a
 stable contract here; the orchestrator runs the line and records the builder with `set`.
 """
 import argparse
@@ -33,44 +33,15 @@ import re
 import subprocess
 import sys
 import time
-import tomllib
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import ticket as T
+from checks import load_toml
 
 RECEIPTS = Path("/tmp").resolve() / "agent-review-receipts"  # review-gate.py writes these
 OVERRIDES = Path.home() / "agent-workflow" / "gate-overrides.log"  # review-gate.py logs each approved skip here
-
-
-def merge_toml(base, local):
-    """Merge local TOML overlay into base: dicts merge recursively, lists extend without duplicates."""
-    out = dict(base)
-    for k, v in local.items():
-        if isinstance(v, dict) and isinstance(out.get(k), dict):
-            out[k] = merge_toml(out[k], v)
-        elif isinstance(v, list) and isinstance(out.get(k), list):
-            merged = list(out[k])
-            for item in v:
-                if item not in merged:
-                    merged.append(item)
-            out[k] = merged
-        else:
-            out[k] = v
-    return out
-
-
-def load_toml(path):
-    """Load `<name>.toml` and merge sibling `<name>.local.toml` if present."""
-    p = Path(path)
-    data = tomllib.loads(p.read_text()) if p.exists() else {}
-    if not p.name.endswith(".local.toml"):
-        local = p.with_suffix(".local.toml")
-        if local.exists():
-            data = merge_toml(data, tomllib.loads(local.read_text()))
-    return data
-
 
 ROLES = load_toml(HERE / "roles.toml")
 HOST = ROLES.get("host") or {}
@@ -274,7 +245,7 @@ def plan(ticket, folder, s, final, write=True):
         return 3, "human review", "every repo is clean and pushed", None, []
     if not todo:
         return 3, "accept", "CLEAN in every repo: run review-gate.py guide from each checkout, then the rollout builder", None, []
-    # ponytail: one repo at a time, in --repo order; the next builder starts only on a CLEAN contract.
+    # shortcut: one repo at a time, in --repo order; the next builder starts only on a CLEAN contract.
     r, (st, n) = todo[0], states[todo[0]]
     name, others = T.repo_name(r), [o for o in s["repos"] if o != r]
     done = [o for o in s["repos"] if o not in todo]
@@ -426,7 +397,7 @@ def status(folder):
         elif r[3].isdigit():
             num = lambda v: int(v) if v.isdigit() else 0
             repo["rounds"].append({"n": int(r[3]), "status": r[10], "blocking": num(r[5]), "should_fix": num(r[6])})
-            # ponytail: a round on a later day than the verdict means the PR reopened; a same-day reopen is missed,
+            # shortcut: a round on a later day than the verdict means the PR reopened; a same-day reopen is missed,
             # because rows carry dates only and late round rows land after the verdict on the same day
             if r[0] > repo.get("human_date", r[0]):
                 repo["human"] = None

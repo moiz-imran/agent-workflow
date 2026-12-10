@@ -1,5 +1,6 @@
 # Which agent takes each role. The playbook names roles only; this file names the agents.
 # Put personal overrides in roles.local.toml (gitignored; set effort = "" to clear an inherited effort).
+# List values such as efforts extend these defaults: a local file cannot remove an item.
 #
 #   agent   the agent your host starts, as `--agent` takes it (claude, codex, antigravity, …)
 #   model   the model it runs

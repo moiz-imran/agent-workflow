@@ -71,7 +71,7 @@ def codex_sessions(since, want):
         with open(f, errors="ignore") as fh:
             for line in fh:
                 if '"session_meta"' not in line and '"token_count"' not in line and (prompt or '"user_message"' not in line):
-                    continue  # ponytail: substring prefilter; rollouts run to megabytes
+                    continue  # shortcut: substring prefilter; rollouts run to megabytes
                 try:
                     d = json.loads(line)
                 except ValueError:

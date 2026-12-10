@@ -56,7 +56,7 @@ def main():
     if not patterns:
         return 0
     diff = subprocess.run(
-        ["git", "-C", str(root), "diff", "--cached", "--no-color", "-U0"],
+        ["git", "-C", str(root), "diff", "--cached", "--no-color", "--no-renames", "-U0"],
         capture_output=True,
         text=True,
         errors="replace",

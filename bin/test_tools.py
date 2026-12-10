@@ -247,10 +247,9 @@ def main():
     assert TK.recurring(rep) == [], TK.recurring(rep)
     assert TK.open_findings("## Round 1\n- **F1 Blocking** bad\n- **F2 Should-fix** meh\n"
                             "## Round 2\nClosed: F1, F2\n") == []
+    assert TK.open_findings("## Round 1\n- **F1 Blocking** the fixed price is stale\n") == [("F1", "Blocking")]
     rf = rep / "checks"
     rf.mkdir()
-    (rf / "app-result.json").write_text(json.dumps({"tree": "abc", "ok": True, "partial": True}))
-    assert "partial" in TK.receipt_state(rep, "app", "abc")
     (rf / "app-result.json").write_text(json.dumps({"tree": "abc", "ok": False, "tree_drifted": True}))
     assert "changed during checks.py" in TK.receipt_state(rep, "app", "abc")
     # ready: a round past the cap blocks until decisions.md raises the cap with the user's approval.

@@ -15,7 +15,7 @@ human-rows:  a PR of yours for a ticket in outcomes.csv has
              Needs no --mark: the rows it asks for close it.
 --mark records now as the last run; the automation's agent runs it when it finishes.
 
-ponytail: stamps are mtimes of files in ~/agent-workflow/.state; no history kept.
+shortcut: stamps are mtimes of files in ~/agent-workflow/.state; no history kept.
 """
 import csv
 import json
@@ -89,7 +89,7 @@ def human_gaps(rows, prs, detail):
     An event is an APPROVED or CHANGES_REQUESTED review by a person, or a merge with neither (NO_REVIEW).
     rows: outcomes.csv dicts. prs: gh search results. detail(pr): gh pr view JSON with
     baseRefName, state, mergedAt and reviews. Release picks (base release/*) are rollout, not review.
-    ponytail: compares dates; a second review on the same day as the last row is missed.
+    shortcut: compares dates; a second review on the same day as the last row is missed.
     """
     aliases = configured_aliases()
     name, last = {}, {}  # (key, repo) -> ticket folder name (keeps ABC-12-web) / last human row date

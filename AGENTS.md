@@ -53,7 +53,7 @@ Install the linter with `pip install ruff==0.17.6`. The version must match `requ
 - Standard library only. Do not add third-party dependencies or a requirements file.
 - Scripts are run as `python3 -I <script>`. Eval scripts are run as `python3 -B`.
 - Tests for `bin/` are plain scripts with `assert` that print `ok`. `review-gate.py` keeps its own checks under its `test` subcommand. Eval tests use `unittest` in `eval/tests/`.
-- A comment that starts with `ponytail:` records a known limit of a shortcut.
+- A comment that starts with `shortcut:` records a known limit of a shortcut.
 - Docs are plain technical English Markdown. Tables for maps, numbered lists for steps.
 - Commit messages use Conventional Commits with an optional scope, for example `feat(eval): ...`, `fix: ...`, `docs: ...`. The body explains why in short lines or bullets.
 

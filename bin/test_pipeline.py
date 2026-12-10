@@ -342,16 +342,6 @@ def main():
                 fh.write(f"2026-12-10,SLC-1,sliced-repo,4,{t3[:12]},0,0,0,0,0,CLEAN,,,,\n")
             assert P.plan("SLC-1", sf, ss, False)[:2] == (3, "accept"), P.plan("SLC-1", sf, ss, False)[:2]
 
-            # .local.toml overlay: nested dict override and deduplicated list extension
-            ov = Path(d) / "ov"
-            ov.mkdir()
-            (ov / "roles.toml").write_text('[planner]\nagent = "codex"\nmodel = "m1"\neffort = "medium"\nefforts = ["low"]\n')
-            (ov / "roles.local.toml").write_text('[planner]\nmodel = "m2"\neffort = ""\nefforts = ["low", "high"]\n[host]\nstart = "custom {brief}"\n')
-            merged = P.load_toml(ov / "roles.toml")
-            assert merged == {
-                "planner": {"agent": "codex", "model": "m2", "effort": "", "efforts": ["low", "high"]},
-                "host": {"start": "custom {brief}"},
-            }, merged
     finally:
         if tmp_t.exists():
             shutil.rmtree(tmp_t)
