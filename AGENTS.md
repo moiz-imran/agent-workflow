@@ -12,7 +12,7 @@ A published playbook for ticket work across Claude and Codex: an orchestrator, C
 |---|---|
 | `README.md` | Public overview, setup steps and the gate limits. |
 | `ticket-workflow.md` | The playbook: roles, scratch files, review cycle, repairs, shipping. |
-| `delegation.md` | The delegation rules every orchestrator and controller reads before it starts a worker. |
+| `delegation.md` | The delegation rules every orchestrator reads before it starts a worker. |
 | `templates/` | Files users copy into their own setup: `CLAUDE.md`, `AGENTS.md`, hook snippets, scratch-file templates. |
 | `skills/` | Installable skills: `review-loop`, `be-review`, `fe-review`, `review-rubric`. |
 | `standards/` | Baseline backend and frontend standards used by the review skills. |

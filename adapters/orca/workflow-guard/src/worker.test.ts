@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { assert, test } from 'orca/testing'
-import { checkLaunch, checkPrompt, parseRoles } from './worker'
+import { checkLaunch, parseRoles } from './worker'
 
 // A fixed copy of the shipped roles.toml, so local edits to it can't change the tests.
 const roles = parseRoles(`
@@ -9,11 +9,6 @@ agent = "claude"
 model = "claude-opus-5-5"
 effort = "medium"
 efforts = ["high"]
-
-[review_controller]
-agent = "claude"
-model = "claude-opus-5-5"
-effort = "medium"
 
 [reviewer]
 agent = "codex"
@@ -26,7 +21,7 @@ test('roles.toml is parsed', () => {
   assert.deepEqual(roles.reviewer, { agent: 'codex', model: 'gpt-6.2-sol', effort: 'medium', efforts: ['low'] })
   assert.equal(roles.builder.efforts?.[0], 'high')
   const shipped = parseRoles(readFileSync(new URL('../../../../bin/roles.toml', import.meta.url), 'utf8'))
-  assert.deepEqual(Object.keys(shipped), ['orchestrator', 'planner', 'investigator', 'builder', 'review_controller', 'reviewer'])
+  assert.deepEqual(Object.keys(shipped), ['orchestrator', 'planner', 'investigator', 'builder', 'reviewer'])
 })
 
 test('roles.local.toml overlay merges sections, clears empty effort and extends efforts', () => {
@@ -73,11 +68,4 @@ test('an agent with no role is left alone; two models for one agent must be name
   assert.deepEqual(checkLaunch('codex', 'codex -m gpt-6.2-terra', two), {
     command: 'codex -c model_reasoning_effort="medium" -m gpt-6.2-terra'
   })
-})
-
-test("only review_controller's agent runs the review controller; a reviewer brief passes", () => {
-  assert.ok(checkPrompt('codex', 'Run the review-loop skill as the review controller for one round.', roles))
-  assert.equal(checkPrompt('claude', 'Run the review-loop skill as the review controller for one round.', roles), null)
-  assert.equal(checkPrompt('codex', 'Review this diff and report findings to the controller.', roles), null)
-  assert.equal(checkPrompt('codex', 'You are the controller.', {}), null)
 })

@@ -19,8 +19,7 @@ The workflow names roles, not models. [`bin/roles.toml`](bin/roles.toml) says wh
 | **Orchestrator** | Claude Opus, the thread you talk to | Owns `decisions.md`, every question to you, the gates and the dispatching. Doesn't write or explore product code. |
 | **Investigator** | Codex, read-only | Maps the code before anyone designs: `path:line` evidence, every writer and reader of the data the ticket touches, options, and the open questions (`NEEDS_DECISION`). |
 | **Builder** | a Claude Opus child per phase | Writes the code for one phase and makes every repair in it. Never decides product questions; returns them. |
-| **Review controller** | a fresh Claude Opus child per round | Pins the snapshot, briefs the reviewer, keeps the ledger, records the result. Doesn't review the code itself and can't withdraw a finding. |
-| **Reviewer** | a fresh Codex child, read-only | Reviews the exact snapshot against the rubrics, standards and decisions. |
+| **Reviewer** | a fresh Codex child per round, read-only | Reviews the exact snapshot against the rubrics, standards and decisions, and returns a JSON verdict. `pipeline.py record-review` checks it and writes the ledger, `outcomes.csv` and the receipt. |
 
 - **Review is independent.** Give the reviewer a different model from the builder, so it doesn't share the builder's blind spots.
 - **Decisions** are numbered (`D1`, `D2`…) and keep their history, so every agent works from the same answers. Cutting scope needs your explicit approval.
@@ -38,7 +37,7 @@ Use it when the work is big enough to justify the handoffs: real decisions, seve
 | [`ticket-workflow.md`](ticket-workflow.md) | The playbook: roles, scratch files, plan review, the review cycle, repairs and shipping. |
 | [`templates/CLAUDE.md`](templates/CLAUDE.md) | Standing instructions for the orchestrator and builders: ownership and how to delegate. |
 | [`templates/AGENTS.md`](templates/AGENTS.md) | Standing instructions for investigators and reviewers. |
-| [`skills/review-loop/`](skills/review-loop/SKILL.md) | The review cycle the controller runs: full review, delta reviews, final review, receipt. |
+| [`skills/review-loop/`](skills/review-loop/SKILL.md) | The review cycle: full review, delta reviews, final review, and the verdict `pipeline.py record-review` records. |
 | [`skills/be-review/`](skills/be-review/SKILL.md), [`skills/fe-review/`](skills/fe-review/SKILL.md) | Backend and frontend rubrics, for internal rounds and approval-gated PR reviews. |
 | [`skills/review-rubric/`](skills/review-rubric/SKILL.md) | A generic quality rubric, used when no client add-on names one. |
 | [`standards/`](standards/) | Baseline backend and frontend standards. A repo's own docs and a client's rules win over them. |
@@ -101,7 +100,7 @@ Ask your orchestrator for something real in a gated repo, for example: *"ABC-12:
 1. An investigation brief that says read-only, and `/tmp/ABC-12/map.md` ending with `NEEDS_DECISION`.
 2. The orchestrator asking you, or recording, `D1` in `decisions.md`, and a plan review before coding.
 3. A builder child writing the code, and `checks.py` passing on that tree.
-4. `ticket.py ready` returning `READY`, then a review controller with a reviewer under it, a ledger and a status.
+4. `ticket.py ready` returning `READY`, then a reviewer and its verdict, recorded by `pipeline.py record-review` in the ledger with a status.
 5. Findings going back to the builder, delta reviews, and a final full review returning `CLEAN`.
 6. `git push` refused until then; `review-gate.py guide --ticket ABC-12` opening the review page.
 

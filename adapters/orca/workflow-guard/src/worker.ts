@@ -1,6 +1,6 @@
-// Workflow rules CLAUDE.md can only ask for, enforced on every Orca launch and prompt.
+// Workflow rules CLAUDE.md can only ask for, enforced on every Orca launch.
 // The policy is ~/agent-workflow/bin/roles.toml (+ optional roles.local.toml): the models each agent may run,
-// their efforts, and who controls review.
+// and their efforts.
 import { appendFile } from 'node:fs/promises'
 import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -118,15 +118,6 @@ export function checkLaunch(agent: string, command: string, roles: Roles = loadR
   return add.length ? { command: addArgs(command, agent, add.join(' ')) } : null
 }
 
-const CONTROLLER = /review-loop skill as the (?:review )?controller|you are the (?:review )?controller/i
-
-export function checkPrompt(agent: string | null, prompt: string, roles: Roles = loadRoles()): string | null {
-  const rc = roles.review_controller
-  return rc && agent && agent !== rc.agent && CONTROLLER.test(prompt)
-    ? `The review controller is ${rc.agent} (${rc.model}) in roles.toml; ${agent} is only the reviewer it starts.`
-    : null
-}
-
 export default function activate(orca: OrcaWorkerApi): void {
   // Both hooks decide synchronously: an await before returning could turn a deny into a pass.
   orca.hooks.on('agent.launch.before', (event, next) => {
@@ -138,14 +129,6 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
     orca.log(`rewrote ${event.agent}: ${d.command}`)
     return next({ ...event, command: d.command })
-  })
-
-  orca.hooks.on('agent.prompt.before', (event) => {
-    const deny = checkPrompt(event.agent, event.prompt)
-    if (deny) {
-      orca.log(`denied prompt to ${event.agent}: ${event.prompt.slice(0, 120)}`)
-      return { deny }
-    }
   })
 
   // shortcut: unbounded append-only log; rotate if it ever matters.

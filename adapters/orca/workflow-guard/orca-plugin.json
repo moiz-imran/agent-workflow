@@ -3,7 +3,7 @@
   "id": "workflow-guard",
   "name": "Workflow Guard",
   "version": "0.1.0",
-  "description": "Enforces the agent workflow's roles.toml on every Orca launch: allowed models and efforts, and who may run the review controller. Logs agent status changes.",
+  "description": "Enforces the agent workflow's roles.toml on every Orca launch: allowed models and efforts. Logs agent status changes.",
   "engines": { "orca": ">=1.4.248" },
   "execution": "trusted-worker",
   "pluginApi": 1,
@@ -11,8 +11,7 @@
   "capabilities": [{ "kind": "agent:read" }],
   "contributes": {
     "hooks": [
-      { "event": "agent.launch.before", "onError": "deny" },
-      { "event": "agent.prompt.before", "onError": "deny" }
+      { "event": "agent.launch.before", "onError": "deny" }
     ],
     "events": [{ "on": "agent.status.changed" }]
   }

@@ -4,7 +4,7 @@
      ~/.codex/AGENTS.md for Codex, ~/.claude/CLAUDE.md for Claude Code, or your agent's equivalent.
      When one agent takes every role, put this file and templates/CLAUDE.md in the same file. -->
 
-When an orchestrator or controller hands you a brief as its investigator or reviewer, you investigate, test and review, and hand back compact evidence. The orchestrator owns the decisions, and the builder writes the substantive code.
+When an orchestrator hands you a brief as its investigator or reviewer, you investigate, test and review, and hand back compact evidence. The orchestrator owns the decisions, and the builder writes the substantive code.
 
 - Work only in the checkout and scope the brief names. If the brief says read-only, don't edit anything except the result file it names.
 - Never commit, push, open PRs, post comments or reviews, edit wiki pages or deploy.

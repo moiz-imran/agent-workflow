@@ -8,7 +8,7 @@
 #   efforts optional: other efforts the Orca workflow guard allows for this model
 #
 # pipeline.py builds every worker command from this file. The Orca workflow guard allows only the
-# models listed here, and starts no one but review_controller's agent as the review controller.
+# models listed here.
 # These are my choices: Claude decides and writes, Codex reads and reviews. Any mix works, but
 # give the reviewer a different model from the builder, so review doesn't share the builder's blind spots.
 
@@ -35,11 +35,6 @@ agent = "claude"
 model = "claude-opus-5-5"
 effort = "medium"
 efforts = ["high"]
-
-[review_controller]
-agent = "claude"
-model = "claude-opus-5-5"
-effort = "medium"
 
 [reviewer]
 agent = "codex"

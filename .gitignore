@@ -5,6 +5,7 @@ __pycache__/
 # Private, per-machine state: never published
 /clients/*
 !/clients/example/
+/clients/example/outcomes.csv
 /bin/*.local.toml
 /bin/worker-settings.json
 /outcomes.csv

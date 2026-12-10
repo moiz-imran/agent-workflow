@@ -27,7 +27,7 @@ Which agent takes which role is not a host matter: [`bin/roles.toml`](../bin/rol
     -o /tmp/<ticket>/result.md - < /tmp/<ticket>/brief.md
   ```
   Use `-s workspace-write` only for an assigned write.
-- **Claude children** (any role `roles.toml` gives to `claude`): the `Agent` tool with a fresh general-purpose agent on the role's model. Claude Code subagents can't start their own subagents, so a review controller started this way starts its reviewer from the shell: `codex exec` above, or `claude -p --model <model>` when the reviewer is Claude.
+- **Claude children** (any role `roles.toml` gives to `claude`): the `Agent` tool with a fresh general-purpose agent on the role's model.
 - **Hooks:** `templates/settings.json` into `~/.claude/settings.json` and `templates/codex-hooks.json` into `~/.codex/hooks.json`. For Antigravity (`agy`), merge `templates/agy-hooks.json` into `~/.gemini/config/hooks.json`. Its `run_command` matcher sends shell commands to the same gate. The `Bash` matcher covers pushes, test runs and any CLI that starts workers.
 
 ## Example: T3 Code
@@ -38,7 +38,6 @@ T3 Code starts native children on several providers, so it maps onto the three n
 - **Follow up:** `t3_thread_send` to the builder's thread.
 - **Finish:** T3 delivers the child's result; end the turn instead of waiting.
 - **Hooks:** add the brief-carrying tools to the Claude matcher so the review gate sees review briefs: `"matcher": "Bash|mcp__t3-code__delegate_task|mcp__t3-code__t3_thread_send"`.
-- A review controller is itself a child, and starts its reviewer with its own `delegate_task`.
 
 ## Example: Orca
 
@@ -49,7 +48,6 @@ Orca runs agents as supervised workers in terminals and chats, with its own `orc
 - **Questions from a worker:** a builder's `NEEDS_DECISION` question may come as an Orca `ask`. Answer it with `reply` only when the answer follows from `decisions.md` or the user's instructions. Otherwise ask the user first.
 - **Workspaces:** `--worktree current` shares the dirty tree. Use `new-child` only for disjoint work. On a cross-repo ticket, each builder starts in its own repo's workspace (`--worktree path:<checkout>`, made with `orca worktree create`), never all in the orchestrator's.
 - **Finish:** Orca wakes the coordinator; end the turn and never poll.
-- **Nesting works:** a controller worker can start its own reviewer worker, and Orca records the reviewer as a child task and wakes the controller with its result.
 - **Hooks:** the `Bash` matcher already sees `orca` commands; `review-gate.py` reads a brief from `--spec`, `--body` or `--prompt` and from `--spec-file` or `--body-file`.
 - **Next step:** `pipeline.py next --ticket <ticket>` prints the `worker-start` or `send` line for the next phase, with `--task-title` and `--deps` on the previous phase's task. Run it, record the ids with the `pipeline.py set` command it prints, and end the turn. After a reviewer finishes, run the `pipeline.py record-review` command it prints.
 - **Decision gates:** when the user must decide, open a gate on the blocked task with `orca orchestration gate-create --task <id> --question "<question>" --options '["<option>", …]'`. The user answers in Orca or in chat. Close a chat answer with `gate-resolve --id <gate> --resolution "<answer>"`, and record it in `decisions.md`.
