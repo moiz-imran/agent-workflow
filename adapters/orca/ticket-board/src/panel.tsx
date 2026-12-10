@@ -57,7 +57,7 @@ function TicketRow(props: { t: Ticket }) {
   return (
     <Stack gap="xs">
       <Row justify="between" align="center">
-        {/* Link takes only plain text. ponytail: opens the first repo's workspace; a cross-repo ticket's others are a sidebar click away */}
+        {/* Link takes only plain text. shortcut: opens the first repo's workspace; a cross-repo ticket's others are a sidebar click away */}
         <Link onPress={() => act('board.open', t.ticket, 0, '')}>{t.ticket}</Link>
         <Row gap="xs" align="center">
           <Text size="xs" muted><RelativeTime at={t.updated * 1000} /></Text>

@@ -1,4 +1,5 @@
 # Required checks per repository, keyed by the repository's directory name.
+# Put private repo sections in checks.local.toml (gitignored); sections merge by repo key.
 # {python} is the checkout's venv python (falls back to the main checkout's .venv for worktrees).
 # Commands run quietly; checks.py keeps only the summary and failure lines.
 # {tests} expands to the test files under test_root that touch the change; the full suite runs in CI.

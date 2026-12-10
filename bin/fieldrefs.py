@@ -13,7 +13,7 @@ again grouped by enclosing function, up to --depth levels of callers.
 Output is a Markdown checklist for map.md: each function gets one row to mark
 writer / reader / not relevant.
 
-ponytail: name-based call matching, not type resolution. Calls through
+shortcut: name-based call matching, not type resolution. Calls through
 injected ports are caught when the method name is distinctive; a common name
 (more than --max-callers call sites) is reported as "too common" for a human
 to check instead of being expanded.

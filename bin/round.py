@@ -42,7 +42,7 @@ def working_tree(cwd):
         env = {**os.environ, "GIT_INDEX_FILE": str(idx)}
         real = Path(git(cwd, "rev-parse", "--path-format=absolute", "--git-path", "index").strip())
         if real.exists():
-            shutil.copyfile(real, idx)
+            shutil.copy2(real, idx)
         else:
             git(cwd, "read-tree", "HEAD", env=env)
         git(cwd, "add", "-A", env=env)
@@ -64,7 +64,7 @@ CHECK_CONFIG = re.compile(r"(^|/)(pyproject\.toml|setup\.cfg|mypy\.ini|ruff\.tom
 
 
 def integrity(diff):
-    """Observation lines for a unified diff (base -> tree). ponytail: regex over diff lines, not a parser;
+    """Observation lines for a unified diff (base -> tree). shortcut: regex over diff lines, not a parser;
     a marker inside a string also matches, which the reviewer can dismiss."""
     out, path, old, new, seen = [], None, 0, 0, set()
     for line in diff.splitlines():

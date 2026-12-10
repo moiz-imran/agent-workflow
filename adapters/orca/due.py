@@ -23,6 +23,7 @@ import re
 import subprocess
 import sys
 import time
+import tomllib
 from datetime import datetime
 from pathlib import Path
 
@@ -68,7 +69,18 @@ def new_comments(since):
 
 
 KEY = re.compile(r"[A-Z][A-Z0-9]+-\d+")
-REPO_ALIASES = {}  # as outcomes.py: old short repo names -> directory names, if your history has any
+REPO_ALIASES = {}  # as outcomes.py: old short repo names -> directory names, or set [repo_aliases] in bin/gates.local.toml
+
+
+def configured_aliases():
+    aliases = dict(REPO_ALIASES)
+    for name in ("gates.toml", "gates.local.toml"):
+        p = HOME / "bin" / name
+        if p.exists():
+            extra = tomllib.loads(p.read_text()).get("repo_aliases") or {}
+            if isinstance(extra, dict):
+                aliases.update({str(k): str(v) for k, v in extra.items()})
+    return {**aliases, **REPO_ALIASES}
 
 
 def human_gaps(rows, prs, detail):
@@ -77,14 +89,15 @@ def human_gaps(rows, prs, detail):
     An event is an APPROVED or CHANGES_REQUESTED review by a person, or a merge with neither (NO_REVIEW).
     rows: outcomes.csv dicts. prs: gh search results. detail(pr): gh pr view JSON with
     baseRefName, state, mergedAt and reviews. Release picks (base release/*) are rollout, not review.
-    ponytail: compares dates; a second review on the same day as the last row is missed.
+    shortcut: compares dates; a second review on the same day as the last row is missed.
     """
+    aliases = configured_aliases()
     name, last = {}, {}  # (key, repo) -> ticket folder name (keeps ABC-12-web) / last human row date
     for r in rows:
         k = KEY.match(r["ticket"])
         if not k:
             continue
-        key = (k.group(), REPO_ALIASES.get(r["repo"], r["repo"]))
+        key = (k.group(), aliases.get(r["repo"], r["repo"]))
         if r["round"] == "human":
             last[key] = max(last.get(key, ""), r["date"][:10])
         else:
@@ -114,7 +127,9 @@ def github_gaps():
         d = gh("pr", "view", pr["url"], "--json", "baseRefName,state,mergedAt,reviews")
         d["reviews"] = [v for v in d["reviews"] if v["author"]["login"] != me]
         return d
-    return human_gaps(list(csv.DictReader(open(HOME / "outcomes.csv"))), prs, detail)
+    with open(HOME / "outcomes.csv") as f:
+        rows = list(csv.DictReader(f))
+    return human_gaps(rows, prs, detail)
 
 
 def main(argv):
@@ -143,7 +158,8 @@ def demo():
     global STATE, HOME
     import tempfile
     HOME = STATE = Path(tempfile.mkdtemp())
-    REPO_ALIASES["svc-short"] = "svc-long"
+    (HOME / "bin").mkdir()
+    (HOME / "bin" / "gates.local.toml").write_text('[repo_aliases]\nsvc-short = "svc-long"\n')
     (HOME / "outcomes.csv").write_text("x\n")
     assert main(["digest"]) == 0
     time.sleep(0.01)

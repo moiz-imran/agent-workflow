@@ -5,6 +5,7 @@ Run: python3 -I ~/agent-workflow/bin/test_tools.py
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -66,7 +67,22 @@ def main():
     assert "NEW: FAILED tests/t.py::test_b - new" in out.stdout, out.stdout
     assert "1 NEW FAILURE" in out.stdout, out.stdout
     rec = json.loads(Path(f"/tmp/{TICKET}/checks/demo-repo-result.json").read_text())
-    assert rec["ok"] is False and rec["new_failures"] == 1 and len(rec["tree"]) == 40, rec
+    assert rec["ok"] is False and rec["new_failures"] == 1 and len(rec["tree"]) == 40 and rec["partial"] is False, rec
+
+    # checks.py --only: unknown check refuses; valid subset writes partial receipt without clobbering full receipt.
+    out_empty = tool("checks.py", "run", "--ticket", TICKET, "--only", "nonexistent", "--config", str(cfg), cwd=repo, ok=False)
+    assert out_empty.returncode != 0 and "matched no configured checks" in out_empty.stderr, out_empty.stderr
+    tool("checks.py", "run", "--ticket", TICKET, "--only", "unit", "--base", base, "--config", str(cfg), cwd=repo, ok=False)
+    prec = json.loads(Path(f"/tmp/{TICKET}/checks/demo-repo-partial-result.json").read_text())
+    assert prec["partial"] is True, prec
+
+    # checks.py .local.toml overlay: overrides keys inside an existing section, inherits others, adds new sections.
+    ov_cfg = d / "overlay.toml"
+    ov_local = d / "overlay.local.toml"
+    ov_cfg.write_text('[demo-repo]\nlint = "echo base-lint"\nunit = "{python} report.py"\n')
+    ov_local.write_text('[demo-repo]\nunit = "echo local-unit-ok"\n[extra-repo]\nlint = "echo extra"\n')
+    out_ov = tool("checks.py", "run", "--ticket", TICKET, "--config", str(ov_cfg), cwd=repo)
+    assert "lint: PASS" in out_ov.stdout and "unit: PASS" in out_ov.stdout and "local-unit-ok" in out_ov.stdout, out_ov.stdout
 
     # checks.py {tests}: only tests touching the change run; no touched tests means skipped.
     (repo / "pkg").mkdir()
@@ -109,6 +125,9 @@ def main():
     assert checks_mod.signatures("src/a.ts(12,5): error TS2322: Type x.\n\nsrc/b.tsx\n  3:1  error  Bad thing  no-any\n"
                                  "  4:1  warning  Meh  semi\n\nFAIL  src/a.test.ts > util > adds\n") == {
         "src/a.ts: TS2322: Type x.", "src/b.tsx: Bad thing [no-any]", "FAIL src/a.test.ts > util > adds"}
+    (sel / "m.toml").write_text('[a]\nx = 1\ntags = ["one"]\n')
+    (sel / "m.local.toml").write_text('[a]\nx = 2\ntags = ["one", "two"]\n[b]\ny = 3\n')
+    assert checks_mod.load_toml(sel / "m.toml") == {"a": {"x": 2, "tags": ["one", "two"]}, "b": {"y": 3}}
 
     # checks.py: a repo whose commands don't use {python} needs no .venv.
     js = d / "js"
@@ -226,6 +245,13 @@ def main():
     assert TK.recurring(rep) == ["orderForm.ts (findings in rounds 1 and 2)"], TK.recurring(rep)
     (rep / "decisions.md").write_text("Repeat r2: user chose a new helper\n")
     assert TK.recurring(rep) == [], TK.recurring(rep)
+    assert TK.open_findings("## Round 1\n- **F1 Blocking** bad\n- **F2 Should-fix** meh\n"
+                            "## Round 2\nClosed: F1, F2\n") == []
+    assert TK.open_findings("## Round 1\n- **F1 Blocking** the fixed price is stale\n") == [("F1", "Blocking")]
+    rf = rep / "checks"
+    rf.mkdir()
+    (rf / "app-result.json").write_text(json.dumps({"tree": "abc", "ok": False, "tree_drifted": True}))
+    assert "changed during checks.py" in TK.receipt_state(rep, "app", "abc")
     # ready: a round past the cap blocks until decisions.md raises the cap with the user's approval.
     scratch = Path(f"/tmp/{TICKET}")
     past = scratch / "demo-repo-round-11.tree"
@@ -258,7 +284,7 @@ def main():
 
     # review-gate.py hook: a review brief is blocked until ticket.py ready passes; full pytest is blocked.
     gbin = Path(tempfile.mkdtemp()) / "bin"  # a copy with a fixed gates.toml, so local edits to the shipped one can't change the test
-    shutil.copytree(BIN, gbin, ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copytree(BIN, gbin, ignore=shutil.ignore_patterns("__pycache__", "*.local.toml"))
     (gbin / "gates.toml").write_text('review_skills = ["review-loop"]\n')
 
     def hook(tool_name, tool_input):
@@ -267,12 +293,18 @@ def main():
         assert p.returncode == 0, p.stderr
         return json.loads(p.stdout)["hookSpecificOutput"]["permissionDecisionReason"] if p.stdout.strip() else None
     brief = f"Run $review-loop, round 4.\nTicket: {TICKET}\nCheckout: {repo}\n"
+    send = lambda text: f"orca orchestration send --to dispatch:x --subject s --body {shlex.quote(text)}"
     assert hook("mcp__t3-code__delegate_task", {"task": brief}) is None  # ready
+    assert hook("Bash", {"command": send(brief)}) is None
     assert "real-run.md" in hook("mcp__t3-code__delegate_task", {"task": brief + "Final: yes\n"})
+    assert "real-run.md" in hook("Bash", {"command": send(brief + "Final: yes\n")})
     (repo / "extra.py").write_text("X = 3\n")
     assert "not ready" in hook("mcp__t3-code__t3_thread_send", {"message": brief})
+    assert "not ready" in hook("Bash", {"command": send(brief)})
     assert "Checkout:" in hook("mcp__t3-code__delegate_task", {"task": "Run review-loop round 4"})
+    assert "Checkout:" in hook("Bash", {"command": send("Run review-loop round 4")})
     assert hook("mcp__t3-code__t3_thread_send", {"message": "Repair F7, then run checks.py"}) is None
+    assert hook("Bash", {"command": send("Repair F7, then run checks.py")}) is None
     assert "Test gate" in hook("Bash", {"command": "cd tests && .venv/bin/python -m pytest -q -n 4 ."})
     assert "Test gate" in hook("exec_command", {"cmd": ["bash", "-lc", f"pytest {repo}/tests"]})  # Codex shape
     assert hook("Bash", {"command": "pytest tests/test_a.py"}) is None
@@ -312,6 +344,10 @@ def main():
     (cl / "t.jsonl").unlink()
     save()
     assert "ABC-12,/w/abc-12-fix,claude,2026-12-01,2,4,100,2000,14,0" in out.read_text().splitlines()  # fewer sessions: kept
+    # usage.py --by-role classifies sessions
+    p_role = subprocess.run([sys.executable, "-I", str(BIN / "usage.py"), "--ticket", "ABC-12", "--by-role", "--csv"],
+                            check=False, capture_output=True, text=True, env={**os.environ, "HOME": str(home)})
+    assert p_role.returncode == 0 and "checkout,role,provider,first_day" in p_role.stdout and ",reviewer,codex," in p_role.stdout, p_role.stdout
 
     shutil.rmtree(d)
     shutil.rmtree(f"/tmp/{TICKET}", ignore_errors=True)

@@ -11,7 +11,7 @@ failure is marked NEW or BASELINE. A BASELINE failure has the same signature on
 the base; a different message in the same test is NEW.
 
 Exit 0 when nothing NEW failed (or, without --base, nothing failed).
-ponytail: signatures drop line numbers and hex addresses; good enough to match the
+shortcut: signatures drop line numbers and hex addresses; good enough to match the
 same failure across commits, not a semantic diff.
 """
 import argparse
@@ -33,6 +33,34 @@ HERE = Path(__file__).resolve().parent
 CACHE = Path("/tmp/agent-checks-cache")
 
 
+def merge_toml(base, local):
+    """Merge local TOML overlay into base: dicts merge recursively, lists extend without duplicates."""
+    out = dict(base)
+    for k, v in local.items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = merge_toml(out[k], v)
+        elif isinstance(v, list) and isinstance(out.get(k), list):
+            merged = list(out[k])
+            for item in v:
+                if item not in merged:
+                    merged.append(item)
+            out[k] = merged
+        else:
+            out[k] = v
+    return out
+
+
+def load_toml(path):
+    """Load `<name>.toml` and merge sibling `<name>.local.toml` if present."""
+    p = Path(path)
+    data = tomllib.loads(p.read_text()) if p.exists() else {}
+    if not p.name.endswith(".local.toml"):
+        local = p.with_suffix(".local.toml")
+        if local.exists():
+            data = merge_toml(data, tomllib.loads(local.read_text()))
+    return data
+
+
 def git(cwd, *a):
     return subprocess.run(["git", "-C", str(cwd), *a], capture_output=True, text=True, check=True).stdout.strip()
 
@@ -42,14 +70,14 @@ def repo_name(cwd):
 
 
 def link_node_modules(repo):
-    """T3 worktrees have no node_modules: link the main checkout's, or npm falls back to global tools."""
+    """Fresh worktrees have no node_modules: link the main checkout's, or npm falls back to global tools."""
     if not (repo / "package.json").exists() or (repo / "node_modules" / ".bin").is_dir():
         return
     main = Path(git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir")).parent / "node_modules"
     if (repo / "node_modules").exists() or not (main / ".bin").is_dir():
         # An empty or missing install makes `npm run` fall back to global tools and report nonsense.
         sys.exit(f"no installed node_modules in {repo} or {main.parent}; run `npm ci` in {main.parent} first")
-    # ponytail: shares the main checkout's install; a branch that changes dependencies needs its own `npm ci`.
+    # shortcut: shares the main checkout's install; a branch that changes dependencies needs its own `npm ci`.
     (repo / "node_modules").symlink_to(main)
     print(f"linked {repo / 'node_modules'} -> {main}")
 
@@ -72,7 +100,7 @@ def working_tree(cwd):
         env = {**os.environ, "GIT_INDEX_FILE": str(idx)}
         real = Path(git(cwd, "rev-parse", "--path-format=absolute", "--git-path", "index").strip())
         if real.exists():
-            shutil.copyfile(real, idx)
+            shutil.copy2(real, idx)
         else:
             subprocess.run(["git", "-C", str(cwd), "read-tree", "HEAD"], env=env, check=True, capture_output=True)
         subprocess.run(["git", "-C", str(cwd), "add", "-A"], env=env, check=True, capture_output=True)
@@ -88,7 +116,7 @@ def export(cwd, ref, dest):
         with tarfile.open(fileobj=f) as tar:
             tar.extractall(dest, filter="data")
     # Untracked dependencies the commands need; without them every base check fails and hides new failures.
-    # ponytail: the checkout's installed node_modules, not the base's lockfile; a dependency bump shows up as NEW.
+    # shortcut: the checkout's installed node_modules, not the base's lockfile; a dependency bump shows up as NEW.
     for root in (Path(cwd), Path(git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir")).parent):
         if (root / "node_modules").is_dir() and not (dest / "node_modules").exists():
             (dest / "node_modules").symlink_to(root / "node_modules")
@@ -151,7 +179,7 @@ def select_tests(repo, changed, root):
         if name == "conftest":
             picked.update(t for t in tests if Path(t).parent.is_relative_to(Path(f).parent))
             continue
-        mod = f[:-3].replace("/", ".").removesuffix(".__init__").removeprefix("src.")  # ponytail: only the src/ layout; add more roots when a repo needs them
+        mod = f[:-3].replace("/", ".").removesuffix(".__init__").removeprefix("src.")  # shortcut: only the src/ layout; add more roots when a repo needs them
         parent, _, leaf = mod.rpartition(".")
         pats.append(re.compile(rf"\b{re.escape(mod)}\b(?!\.)"))  # a package change selects tests importing the package itself, not every submodule
         if parent:
@@ -195,12 +223,16 @@ def main():
 
     repo = Path(git(a.repo, "rev-parse", "--show-toplevel"))
     name = repo_name(repo)
-    cmds = dict(tomllib.loads(Path(a.config).read_text()).get(name) or {})
+    cmds = dict(load_toml(a.config).get(name) or {})
     test_root = cmds.pop("test_root", "tests")
+    all_configured = sorted(cmds.keys())
     if not cmds:
         sys.exit(f"no checks configured for {name} in {a.config}")
     if a.only:
-        cmds = {k: v for k, v in cmds.items() if k in a.only.split(",")}
+        wanted = {k.strip() for k in a.only.split(",") if k.strip()}
+        cmds = {k: v for k, v in cmds.items() if k in wanted}
+        if not cmds:
+            sys.exit(f"--only {a.only!r} matched no configured checks for {name} (available: {', '.join(all_configured)})")
     python = venv_python(repo) if any("{python}" in v for v in cmds.values()) else None  # non-Python repos need no venv
     link_node_modules(repo)
     logdir = Path(f"/tmp/{a.ticket}/checks") if a.ticket else Path("/tmp/agent-checks") / name
@@ -216,6 +248,7 @@ def main():
     sel = lambda k: (tests if k in scoped else []) + (changed if k in by_file else [])
     key = lambda k: f"{k}@{hashlib.sha1(' '.join(sel(k)).encode()).hexdigest()[:10]}" if k in scoped | by_file else k
 
+    tree_before = working_tree(repo)
     head = run_checks(cmds, repo, python, logdir, "head", tests, changed)
     base = {}
     if a.base and cmds:
@@ -261,14 +294,21 @@ def main():
     fixed = sorted({s for k in base for s in base[k].get("sigs", [])} - {s for k in head for s in head[k]["sigs"]})
     if fixed:
         print(f"\nFailing on base, passing now: {len(fixed)}")
-    print(f"\nRESULT: {'OK' if new_total == 0 else f'{new_total} NEW FAILURE(S)' if a.base else 'FAILURES'}")
-    receipt = {"tree": working_tree(repo), "base": a.base, "ok": new_total == 0, "new_failures": new_total,
+    tree_after = working_tree(repo)
+    drifted = tree_before != tree_after
+    if drifted:
+        print(f"\nRESULT: FAIL (working tree changed during checks: {tree_before[:12]} -> {tree_after[:12]}; rerun checks.py)")
+    else:
+        print(f"\nRESULT: {'OK' if new_total == 0 else f'{new_total} NEW FAILURE(S)' if a.base else 'FAILURES'}")
+    ok = (new_total == 0) and not drifted
+    receipt = {"tree": tree_after, "base": a.base, "ok": ok, "new_failures": new_total,
+               "partial": bool(a.only), "configured": all_configured, "tree_drifted": drifted,
                "checks": {k: "PASS" if r["rc"] == 0 else "FAIL" for k, r in head.items()} | {k: "SKIPPED" for k in skipped},
                "tests": len(tests), "at": time.strftime("%Y-%m-%d %H:%M:%S")}
-    out = logdir / f"{name}-result.json"  # one receipt per repo: a ticket may span several repos
+    out = logdir / (f"{name}-partial-result.json" if a.only else f"{name}-result.json")  # partial runs never clobber the full receipt
     out.write_text(json.dumps(receipt, indent=1))
     print(f"receipt: {out} (tree {receipt['tree'][:12]})")
-    return 0 if new_total == 0 else 1
+    return 0 if ok else 1
 
 
 if __name__ == "__main__":

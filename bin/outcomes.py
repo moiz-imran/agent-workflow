@@ -106,7 +106,7 @@ def codex_tokens(since, db=CODEX_DB):
         print(f"(Codex usage skipped: {db}: {e})", file=sys.stderr)
         return out
     for branch, cwd, title, first, tokens in found:
-        # ponytail: first id-shaped word wins, branch first; a prompt that says UTF-8 before its ticket is misfiled.
+        # shortcut: first id-shaped word wins, branch first; a prompt that says UTF-8 before its ticket is misfiled.
         m = TICKET_ID.search(" ".join((branch, cwd, title, first[:4000])))
         t = out[m[0] if m else "(no ticket)"]
         t[0] += 1

@@ -9,7 +9,7 @@ compares against, and calls that turn responses into errors (raise_for_status).
 Then the list of every exception type seen, which is the starting row list for
 the decisions.md failure-modes entry.
 
-ponytail: static and local; it cannot see what a library raises internally or
+shortcut: static and local; it cannot see what a library raises internally or
 what the server sends. Treat the output as the first draft of the table, then
 add the outcomes that only show up at runtime (timeouts, malformed bodies, codes
 the server documents).

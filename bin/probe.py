@@ -23,7 +23,6 @@ import re
 import subprocess
 import sys
 import tempfile
-import tomllib
 from pathlib import Path
 
 HOME = Path.home() / "agent-workflow"
@@ -31,7 +30,10 @@ COMBINED = HOME / "outcomes.csv"
 OUT = HOME / "probe"
 LEGACY_CLEAN = {"CLEAN", "APPROVE", "approved", "approve"}  # pre-2026-11-19 round labels
 SKILLS = Path.home() / ".codex" / "skills"
-REVIEWER = tomllib.loads((Path(__file__).resolve().parent / "roles.toml").read_text())["reviewer"]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from checks import load_toml
+
+REVIEWER = load_toml(Path(__file__).resolve().parent / "roles.toml")["reviewer"]
 
 
 def num(v):

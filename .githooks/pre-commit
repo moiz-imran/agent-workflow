@@ -1,0 +1,78 @@
+#!/usr/bin/env python3
+"""Pre-commit hook: block staged additions or filenames matching .leak-patterns."""
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+
+def load_patterns(path):
+    """Compile active regex or literal patterns from path."""
+    patterns = []
+    for raw in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        try:
+            patterns.append((line, re.compile(line, re.IGNORECASE)))
+        except re.error:
+            patterns.append((line, re.compile(re.escape(line), re.IGNORECASE)))
+    return patterns
+
+
+def scan_diff(diff_text, patterns):
+    """Return (file_path, pattern_text, matched_line) tuples for staged matches."""
+    hits = []
+    cur_file = "<staged>"
+    for line in diff_text.splitlines():
+        if line.startswith("+++ "):
+            target = line[4:].strip()
+            if target == "/dev/null":
+                cur_file = ""
+                continue
+            if target.startswith('"') and target.endswith('"'):
+                target = target[1:-1]
+            cur_file = target[2:] if target.startswith("b/") else target
+            for raw_pat, rx in patterns:
+                if rx.search(cur_file):
+                    hits.append((cur_file, raw_pat, f"<filename: {cur_file}>"))
+        elif cur_file and line.startswith("+") and not line.startswith("+++"):
+            content = line[1:]
+            for raw_pat, rx in patterns:
+                if rx.search(content):
+                    hits.append((cur_file, raw_pat, content.strip()))
+    return hits
+
+
+def main():
+    top = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=False)
+    if top.returncode != 0:
+        return 0
+    root = Path(top.stdout.strip())
+    pat_file = root / ".leak-patterns"
+    if not pat_file.is_file():
+        return 0
+    patterns = load_patterns(pat_file)
+    if not patterns:
+        return 0
+    diff = subprocess.run(
+        ["git", "-C", str(root), "diff", "--cached", "--no-color", "--no-renames", "-U0"],
+        capture_output=True,
+        text=True,
+        errors="replace",
+        check=False,
+    )
+    if diff.returncode != 0:
+        sys.stderr.write(diff.stderr or "pre-commit: git diff --cached failed\n")
+        return 1
+    hits = scan_diff(diff.stdout, patterns)
+    if hits:
+        sys.stderr.write("pre-commit: blocked by .leak-patterns:\n")
+        for file_path, raw_pat, text in hits:
+            sys.stderr.write(f"  {file_path} [{raw_pat}]: {text}\n")
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

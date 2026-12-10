@@ -513,7 +513,7 @@ let playing = false, playTimer, lastBeat = -1, frame = 0, surfaceFrame = 0, prev
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 const beats = deck.flatMap((act, index) => act.states.map((state, step) => ({ ...state, index, step })));
 const total = beats.length;
-// ponytail: found by title so merging or deleting steps can't shift them
+// shortcut: found by title so merging or deleting steps can't shift them
 const beatTitled = title => beats.findIndex(beat => beat.title === title);
 const decisionPinBeat = beatTitled('Return the answer to the work');
 const pushGateBeat = beatTitled('The review has a clear endpoint');
@@ -522,7 +522,7 @@ const railY = 196;
 const pushGateX = 825;
 const readyGateX = 600;
 const readyGateBeat = beats.findIndex(beat => beat.readyGate);
-// ponytail: the builder is briefed from wherever the task is, so its route starts under the task
+// shortcut: the builder is briefed from wherever the task is, so its route starts under the task
 const builderPath = x => `M${x} 196V247Q${x} 274 ${x - 26} 274H223Q198 274 198 294`;
 const routes = {
   reader: {
@@ -1052,7 +1052,7 @@ function renderDiagram(scene, beat, instant, fromBeat = lastBeat) {
   const selfReviewReturn = forward && previous.selfReview && scene.trip === 'human';
   const closeDuration = selfReviewReturn ? 180 : 0;
   const selfReviewTravel = 1700;
-  // ponytail: rework = slide back to the Builder (task 740), H1 out to the Reviewer, clean result back
+  // shortcut: rework = slide back to the Builder (task 740), H1 out to the Reviewer, clean result back
   const rework = reviewReturn && scene.roundTrip;
   const reworkTask = 740;
   const returnDuration = selfReviewReturn ? closeDuration + selfReviewTravel : rework ? 650 + 1700 : reviewReturn ? 850 : 0;
@@ -1379,7 +1379,7 @@ function renderProcess(scene, animate) {
   const packets = inputs
     ? [...diagram.querySelectorAll('.process-packet')]
     : [...diagram.querySelectorAll(`[data-level="${scene.reveal}"] .process-packet`)];
-  // ponytail: chain plays each reasoning row in turn within one step
+  // shortcut: chain plays each reasoning row in turn within one step
   const levels = reasoning && scene.chain ? [...Array(scene.reveal + 1).keys()] : [scene.reveal];
   const step = 1700;
   if (reasoning && scene.chain) levels.slice(1).forEach(level => {
@@ -1412,7 +1412,7 @@ function renderPayoff(scene, animate) {
   document.body.classList.toggle('payoff', scene.visual === 'payoff');
   const rows = [...document.querySelectorAll('.payoff-row')];
   if (scene.visual !== 'payoff' || !animate || reduced.matches) return;
-  // ponytail: one staggered timeline per row; the end state is the static CSS, so skipping it is safe
+  // shortcut: one staggered timeline per row; the end state is the static CSS, so skipping it is safe
   const fill = 'backwards', easing = 'cubic-bezier(0.23, 1, 0.32, 1)';
   rows.forEach((row, i) => {
     const t = 500 + i * 1100;
@@ -1445,7 +1445,7 @@ function render(sync = true, instant = false) {
   const beat = beats.findIndex(s => s.index === index && s.step === step);
   const scene = beats[beat];
   const act = deck[index];
-  $('act-number').textContent = String(index).padStart(2, '0'); // ponytail: title slide is section 0 and its header is hidden
+  $('act-number').textContent = String(index).padStart(2, '0'); // shortcut: title slide is section 0 and its header is hidden
   $('act-name').textContent = act.name;
   showSceneCopy(scene);
   const reference = $('note-source');
