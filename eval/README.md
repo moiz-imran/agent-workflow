@@ -33,15 +33,20 @@ For live runs, sign in to Claude Code and run `claude setup-token`. Export its v
 
 ```sh
 python3 -B eval/run.py preflight --live
-python3 -B eval/run.py run --live --arm baseline --arm workflow --repeats 1 --minutes 60 --max-worker-calls 20
-python3 -B eval/run.py run --live --arm workflow@main --arm workflow@. --case task-invoice-po
+python3 -B eval/run.py run --live --arm baseline --arm workflow --repeats 1 --minutes 60 --max-worker-calls 20 --max-cost-usd 25 --max-codex-calls 30
+python3 -B eval/run.py run --live --arm workflow@main --arm workflow@. --case task-invoice-po --checkpoint
+python3 -B eval/run.py import-case --repo /path/to/repo --pr 123
 ```
 
-Live runs spend subscription usage. Start with one case and one repeat. `run.json` records the arms, models and limits. Each row in `results.jsonl` records the workflow commit (`sha`) it installed.
+Live runs spend subscription usage. Start with one case and one repeat. `run.json` records the arms, models, cases directory and limits. Each row in `results.jsonl` records the workflow commit (`sha`) it installed.
 
-## Limits and isolation
+## Limits, checkpoints and cost
 
 - Wall time and orchestrator turns are capped per trial. Worker calls are capped by `--max-worker-calls`. Each worker call is capped at 30 minutes (`EVAL_WORKER_TIMEOUT`).
+- `--max-cost-usd` and `--max-codex-calls` check spend before each pair starts, so started pairs finish both arms and `report.md` records any stop reason.
+- The `run` command uses paired order. It runs every arm for one case and repeat before moving to the next case. After each pair it updates `report.md` and prints the paired sign test.
+- `--checkpoint` starts both arms from each case's `checkpoint/` commit (`change.diff` or `files/`). The `workflow` arm starts at round 1 and runs only the review loop. The `baseline` arm runs only `arms/self-review.md`.
+- Live runs cache successful `baseline` trials in `~/.agent-eval/cache` (override with `--cache-dir` or `$EVAL_CACHE`, or disable with `--no-cache`). The key hashes the case, `case.json`, `prompt.md`, base commit or tree, prompts, checkpoint state, model, hidden tests, and repeat. Cache hits restore the trial repository so `judge` can inspect it, and do not consume spend caps.
 - Claude's reported cost is an estimate, not an invoice. Codex cost is not inferred from tokens.
 - Each trial gets a temporary HOME, its own Claude and Codex configuration, a private copy of Codex `auth.json` and a local bare origin named after the case. API and provider variables are removed. The Claude OAuth token stays. Auth copies are removed after a trial unless you pass `--keep`.
 - This is configuration isolation, not an OS sandbox. Agents keep filesystem and network access. Never run untrusted fixtures.
@@ -54,31 +59,42 @@ Live runs spend subscription usage. Start with one case and one repeat. `run.jso
 Read `report.md` alongside `results.jsonl`. Trials that did not finish cleanly are listed separately. Check them before you read any score.
 
 - Hidden tests: `fail→pass` is the task, `pass→pass` is what the change must not break. `Solved` means every hidden test passed.
+- Paired comparison: `report.md` runs the exact two-sided binomial sign test from `eval/stats.py` across completed `(case, repeat)` pairs on hidden tests and, after judging, on verified defects.
 - The workflow table comes from the trial's logs and scratch folder: worker calls by agent, review rounds in the ledgers, whether the pushed tree had a receipt for this trial's origin, gate skips without an `auto:` reason, and whether a Codex worker changed the checkout.
 - Quality is secondary and never combined into one score. Ruff, when installed, counts new and fixed issues by rule and path. `--quality-cmd 'your-command'` replaces it. The command runs in each repo root and must print a JSON list such as `[{"rule":"S001","path":"app.py"}]`.
 
-Hidden tests check only what a case's author thought to test. To compare whole changes, run the blind judge on finished trials:
+Hidden tests check only what a case's author thought to test. To grade each arm's change on its own, run the verified-defect judge on finished trials:
 
 ```sh
 python3 -B eval/run.py judge --live /tmp/eval-results/<timestamp> [more result dirs]
-python3 -B eval/run.py judge --live --arms workflow@main workflow@. /tmp/eval-results/<timestamp>
+python3 -B eval/run.py judge --live --arm workflow@main --arm workflow@. /tmp/eval-results/<timestamp>
 ```
 
-For each case it diffs two arms' repos against `base`. A fresh Claude with read-only tools on the pre-change code lists the defects in diff A and diff B and says which it would merge. Each pair is judged twice with the labels swapped. Output goes to `judge-<arm>-vs-<arm>/` in the first result dir. The judge's defects are claims, not ground truth: check the ones you cite. `REDESIGN.md` step 2 replaces this judge with one whose defects need a failing test.
+For each finished trial it diffs the arm's repo against `base`. A fresh Claude judge with read-only tools on `base` reads the diff on its own using `arms/defect-judge.md`. For every defect it claims, the judge writes a self-contained reproduction test under `tests_repro/`. The harness runs each test on a copy of the arm's repo and on the reference implementation (`reference.diff` or `fake/solution/`). A defect counts only when the test fails on the arm's repo and passes on the reference with at least one test run.
+
+Output goes to `judge/` in the first result dir: `judge.md`, `judge.jsonl`, saved reproduction tests under `judge/repro/`, and up to 3 randomly chosen verified defects in `judge/spot-check.json` (pass `--seed` for repeatable selection). Re-running `judge` with `--case` or `--arm` replaces only those rows and keeps earlier judgements. Claims that fail verification appear under `Unverified claims (not counted)`. Running `report` adds `Verified defects`, `Spot check` and defect sign-test rows to `report.md`.
 
 ## Cases
 
 The `catalog-regions`, `invoice-po`, `book-series` and `note-moves` cases put the defect in a module the ticket doesn't point at (a content fingerprint, a second writer, a storage mapper), or the spec replaces behaviour that an existing public test still pins. Their hidden tests include ordinary valid input, so a fix that over-guards fails too. They are modelled on defects seen in real tickets, rebuilt as fictional standard-library code.
 
-To add a case, create `cases/<id>/` with:
+Private cases live outside this repo in `$EVAL_CASES` (default `~/.agent-eval/cases`). Run them with `--private`, `$EVAL_CASES`, or `--cases DIR`. During `--live` runs without `--cases`, the harness also checks `$EVAL_CASES` and `~/.agent-eval/cases`. Propose a private case from a local repo and PR with:
 
-- `case.json`: `kind` (`task`), `summary`, a `grade` command that runs verbose unittest from the grade root, and `checks`, the commands `checks.py` runs (for example `{"unit": "python3 -B -m unittest discover -q"}`).
+```sh
+python3 -B eval/run.py import-case --repo /path/to/repo --pr 123
+python3 -B eval/run.py import-case --repo /path/to/repo --base main --head my-pr-branch
+```
+
+`import-case` writes `case.json` (`source`, `base`, `grade`, `repro_cmd`, `checks`), `prompt.md`, `reference.diff`, and PR test files into `hidden/`. Review `hidden/` by hand to keep bug tests from human review and drop tests that pin one implementation detail.
+
+To add a public fixture case, create `cases/<id>/` with:
+
+- `case.json`: `kind` (`task`), `summary`, a `grade` command that runs verbose unittest or `pytest -rA` from the grade root (`import-case` adds `--continue-on-collection-errors`, so one broken import does not stop the other test files), an optional `repro_cmd` (`{test}` placeholder) for the judge, and `checks`, the commands `checks.py` runs (for example `{"unit": "python3 -B -m unittest discover -q"}`).
 - `prompt.md`: the ticket text.
-- `repo/`: a small repo with SPEC.md and public unittest tests.
-- `hidden/`: tests overlaid only during grading. Some must fail on base, and all must pass with `fake/solution/`.
-- `fake/solution/`: the files the fake builder copies.
-
-`--cases DIR` reads cases from another folder, for example private cases outside this repo. A private case can replay a real repo with `"git": {"mirror": "<path>", "base": "<sha>"}` in `case.json`.
+- `repo/`: a small repo with SPEC.md and public tests (or `source` and `base` in `case.json` for a local git repo).
+- `hidden/`: tests overlaid only during grading. Some must fail on base, and all must pass on the reference.
+- `fake/solution/`: the files the fake builder copies (or `reference.diff` for imported cases).
+- `checkpoint/`: optional saved builder commit (`change.diff`, `files/`, and optional `meta.json`) used when `--checkpoint` is passed.
 
 Public fixtures can be memorised. Small samples describe, they do not prove. Fake agents approximate the CLIs' output formats. They do not test a real CLI installation.
 

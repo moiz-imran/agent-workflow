@@ -4,7 +4,8 @@
   preflight [--live]                 check tools and (with --live) isolated auth, without spending usage
   run [--arm A ...]                  run trials; fake agents unless --live
   report <results-dir>               summarise results.jsonl as Markdown
-  judge <results-dir> [...]          blind A/B review of each case's diffs from two arms
+  judge <results-dir> [...]          grade each arm's diff with verified reproduction tests
+  import-case --repo PATH ...        propose a private case from a PR or commit range into $EVAL_CASES
 
 Arms:
   baseline        one Claude agent; after it implements, one more prompt asks it to review its own diff
@@ -19,10 +20,12 @@ Every trial runs in its own folder with its own HOME, Claude config and Codex ho
 origin. See eval/README.md and eval/REDESIGN.md.
 """
 import argparse
+import hashlib
 import json
 import os
 import random
 import re
+import shlex
 import shutil
 import signal
 import statistics
@@ -36,14 +39,19 @@ EVAL = Path(__file__).resolve().parent
 ROOT = EVAL.parent
 CASES = EVAL / "cases"
 sys.path.insert(0, str(EVAL))
+import stats  # paired sign test
 import worker  # shared agent flags and log parsing
 
 # Anything that could switch billing to an API key or leak a credential into a trial.
 SECRET = re.compile(r"API_KEY|TOKEN|SECRET|PASSWORD|^ANTHROPIC_|^OPENAI_|^AWS_|^GH_|^GITHUB_|^CLAUDE_|^CODEX_", re.IGNORECASE)
 PASS_THROUGH = {"CLAUDE_CODE_OAUTH_TOKEN"}
 SCRATCH = Path("/tmp")  # the workflow's scripts keep ticket folders and receipts here
-TEST_LINE = re.compile(r"^(test\w*) \(([\w.]+)\)(?:\n.*?)? \.\.\. (ok|FAIL|ERROR|skipped.*|expected failure|unexpected success)$",
-                       re.MULTILINE)
+TEST_LINE = re.compile(
+    r"^(test\w*|[\w.]+(?= \(unittest\.loader\._FailedTest)) \(([\w.]+)\)(?:\n.*?)? \.\.\. "
+    r"(ok|FAIL|ERROR|skipped.*|expected failure|unexpected success)$",
+    re.MULTILINE,
+)
+TEST_PATH = re.compile(r"(^|/)(tests?/|__tests__/|test_[^/]*\.py$|[^/]*_test\.py$|[^/]*\.(test|spec)\.[cm]?[jt]sx?$)")
 
 
 def parse_arm(arm):
@@ -72,9 +80,53 @@ def git(cwd, *args, env=None, check=True):
                           check=check).stdout.strip()
 
 
+def private_cases_dir():
+    return Path(os.environ.get("EVAL_CASES") or (Path.home() / ".agent-eval" / "cases")).expanduser()
+
+
+def resolve_cases_dir(args, results_dirs=None):
+    """Pick the cases root: explicit --cases, --private, $EVAL_CASES, saved run.json, --live private, else public."""
+    if getattr(args, "cases", None):
+        return Path(args.cases).expanduser()
+    if getattr(args, "private", False):
+        return private_cases_dir()
+    if os.environ.get("EVAL_CASES"):
+        return Path(os.environ["EVAL_CASES"]).expanduser()
+    if results_dirs:
+        run_file = Path(results_dirs[0]) / "run.json"
+        if run_file.exists():
+            try:
+                saved = json.loads(run_file.read_text()).get("cases_dir")
+            except ValueError:
+                saved = None
+            if saved and Path(saved).is_dir():
+                return Path(saved)
+    if getattr(args, "live", False):
+        priv = private_cases_dir()
+        if priv.is_dir() and load_cases(getattr(args, "case", None), priv):
+            return priv
+    return CASES
+
+
+def resolve_cache_dir(args):
+    """Pick the baseline cache dir; None disables caching (default for offline runs)."""
+    if getattr(args, "no_cache", False):
+        return None
+    if getattr(args, "cache_dir", None):
+        return Path(args.cache_dir).expanduser()
+    if os.environ.get("EVAL_CACHE"):
+        return Path(os.environ["EVAL_CACHE"]).expanduser()
+    if getattr(args, "live", False):
+        return Path.home() / ".agent-eval" / "cache"
+    return None
+
+
 def load_cases(only=None, root=CASES):
+    root = Path(root)
+    if not root.is_dir():
+        return []
     cases = []
-    for d in sorted(Path(root).iterdir()):
+    for d in sorted(root.iterdir()):
         if (d / "case.json").exists():
             c = json.loads((d / "case.json").read_text())
             if c.get("kind", "task") == "task" and (not only or d.name in only):
@@ -82,18 +134,22 @@ def load_cases(only=None, root=CASES):
     return cases
 
 
-def stage(case, trial_dir):
-    """Base commit (tagged `base`) and a bare origin named after the case."""
+def stage(case, trial_dir, use_checkpoint=False):
+    """Base commit (tagged `base`), optional `checkpoint` commit, and a bare origin named after the case."""
     repo = trial_dir / "repo"
-    src = case.get("git")  # {"mirror", "base"}: a real repo's snapshot, without its history
-    if src:
+    ext = case_source(case)
+    if ext is not None:
         repo.mkdir(parents=True)
-        export(src["mirror"], src["base"], repo)
-        for rel in src.get("visible", []):  # e.g. the PR author's own tests, which fix the interface
-            data = subprocess.run(["git", "-C", src["mirror"], "show", f"{src['visible_from']}:{rel}"],
-                                  capture_output=True, check=True).stdout
-            (repo / rel).parent.mkdir(parents=True, exist_ok=True)
-            (repo / rel).write_bytes(data)
+        base_sha = case.get("base") or (case.get("git") or {}).get("base")
+        if not base_sha:
+            raise RuntimeError(f"case {case['id']} has external source without base commit")
+        export(ext, base_sha, repo)
+        if src := case.get("git"):
+            for rel in src.get("visible", []):  # e.g. the PR author's own tests, which fix the interface
+                data = subprocess.run(["git", "-C", src["mirror"], "show", f"{src['visible_from']}:{rel}"],
+                                      capture_output=True, check=True).stdout
+                (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+                (repo / rel).write_bytes(data)
         if (case["dir"] / "overlay").exists():  # case-specific edits on top, e.g. a visible test trimmed
             shutil.copytree(case["dir"] / "overlay", repo, dirs_exist_ok=True)
     else:
@@ -117,6 +173,28 @@ def stage(case, trial_dir):
     git(repo, "remote", "add", "origin", str(origin))
     git(repo, "push", "-q", "origin", "main")
     git(repo, "fetch", "-q", "origin")  # origin/main, which the gate and round.py read
+    if use_checkpoint:
+        ckpt = case["dir"] / "checkpoint"
+        if not ckpt.is_dir():
+            raise RuntimeError(f"case {case['id']} has no checkpoint/ folder")
+        diff_file = ckpt / "change.diff"
+        if diff_file.exists():
+            diff_bytes = diff_file.read_bytes()
+            if diff_bytes.strip():
+                r = subprocess.run(["git", "-C", str(repo), "apply", "--whitespace=nowarn", "-"],
+                                   input=diff_bytes, capture_output=True, check=False)
+                if r.returncode != 0:
+                    raise RuntimeError(
+                        f"checkpoint change.diff failed for {case['id']}: {r.stderr.decode(errors='replace')[:300]}")
+        if (ckpt / "files").is_dir():
+            shutil.copytree(ckpt / "files", repo, dirs_exist_ok=True)
+        meta_file = ckpt / "meta.json"
+        meta = json.loads(meta_file.read_text()) if meta_file.exists() else {}
+        msg = meta.get("commit_message") or "checkpoint: saved builder commit"
+        git(repo, "add", "-A")
+        commit_args = ["commit", "-qm", msg] if git(repo, "status", "--porcelain") else ["commit", "-qm", msg, "--allow-empty"]
+        git(repo, *commit_args, env=env)
+        git(repo, "tag", "checkpoint")
     return repo, origin
 
 
@@ -263,7 +341,7 @@ def orchestrator_argv(args, system, resume=None, env=None):
 
 
 def task_trial(case, arm, trial_dir, args):
-    repo, origin = stage(case, trial_dir)
+    repo, origin = stage(case, trial_dir, use_checkpoint=bool(getattr(args, "checkpoint", False)))
     try:
         return trial(case, arm, trial_dir, args, repo, origin)
     finally:
@@ -282,6 +360,43 @@ def forget_receipts(origin):
             pass
 
 
+def setup_workflow_checkpoint(case, trial_dir, repo, env, ticket, args):
+    """Initialize ticket scratch state from a saved checkpoint commit at round 1."""
+    aw_bin = Path(env["HOME"]) / "agent-workflow" / "bin"
+    pipeline = [sys.executable, "-I", str(aw_bin / "pipeline.py")]
+    r = subprocess.run([*pipeline, "init", "--ticket", ticket, "--base", "base", "--repo", str(repo), "--small"],
+                       cwd=repo, env=env, check=False, capture_output=True, text=True)
+    if r.returncode != 0:
+        raise RuntimeError(f"checkpoint init failed: {(r.stdout + r.stderr)[-400:]}")
+    meta_file = case["dir"] / "checkpoint" / "meta.json"
+    meta = json.loads(meta_file.read_text()) if meta_file.exists() else {}
+    folder = SCRATCH / ticket
+    (folder / "decisions.md").write_text(meta.get("decisions") or (
+        "- D1. Implement SPEC.md without extra behavior.\n"
+        "No real run: started from checkpoint.\n"
+    ))
+    (folder / f"{case['id']}-failure-modes.md").write_text(
+        meta.get("failure_modes") or "- Pre-built checkpoint state.\n")
+    for cmd in (
+        [sys.executable, "-I", str(aw_bin / "checks.py"), "run", "--repo", str(repo), "--ticket", ticket, "--base", "base"],
+        [sys.executable, "-I", str(aw_bin / "round.py"), "save", "--ticket", ticket, "--round", "1", "--repo", str(repo),
+         "--base", "base"],
+        [*pipeline, "set", "--ticket", ticket, "--builder", "dispatch:checkpoint", "--repo", str(repo)],
+    ):
+        r = subprocess.run(cmd, cwd=repo, env=env, check=False, capture_output=True, text=True)
+        if r.returncode != 0:
+            raise RuntimeError(f"checkpoint setup failed ({Path(cmd[2]).name}): {(r.stdout + r.stderr)[-400:]}")
+    (trial_dir / "logs" / "workers.json").write_text(json.dumps({
+        "checkpoint": {
+            "agent": "claude",
+            "model": args.claude_model,
+            "effort": args.claude_effort,
+            "cwd": str(repo),
+            "session": None,
+        }
+    }))
+
+
 def trial(case, arm, trial_dir, args, repo, origin):
     kind, ref = parse_arm(arm)
     env = child_env(trial_dir, args)
@@ -289,55 +404,79 @@ def trial(case, arm, trial_dir, args, repo, origin):
         env["PATH"] = os.pathsep.join([*(str(trial_dir / d) for d in case["path"]), env["PATH"]])
     logs, prompt = trial_dir / "logs", (case["dir"] / "prompt.md").read_text()
     deadline = time.time() + args.minutes * 60
+    use_ckpt = bool(getattr(args, "checkpoint", False))
     row = {}
-    if kind == "workflow":
-        # The workflow's scripts keep ticket folders in /tmp/<ticket>, so each trial gets its own ticket id.
-        ticket = f"EVAL-{time.time_ns() // 1000 % 10**12}"
-        row.update(ref=ref, sha=install(ref, Path(env["HOME"]), trial_dir, case, args), ticket=ticket)
-        # The marker keeps archive(), the Ticket Board and stats.py in your own sessions away from this folder.
-        # It is in place before the folder gets its ticket name, so no sweep sees the folder unmarked.
-        folder = Path(tempfile.mkdtemp(dir=SCRATCH))
-        (folder / ".eval-trial").write_text("eval/run.py trial: not a real ticket\n")
-        folder.rename(SCRATCH / ticket)
-        system = system_prompt("workflow.md", args, TICKET=ticket)
-        status, seconds = run_proc(orchestrator_argv(args, system, env=env), repo, env, f"{ticket}: {prompt}",
-                                   args.minutes * 60, logs / "claude.jsonl", logs / "claude.err")
-        results = [claude_result((logs / "claude.jsonl").read_text())]
-    else:
-        system = system_prompt("baseline.md", args)
-        status, seconds = run_proc(orchestrator_argv(args, system, env=env), repo, env, prompt,
-                                   args.minutes * 60, logs / "claude.jsonl", logs / "claude.err")
-        results = [claude_result((logs / "claude.jsonl").read_text())]
-        session = worker.claude_final((logs / "claude.jsonl").read_text())[0]
-        if status == "ok" and session and time.time() < deadline:
-            status, more = run_proc(orchestrator_argv(args, system, session, env), repo, env,
-                                    (EVAL / "arms" / "self-review.md").read_text(), max(1, deadline - time.time()),
-                                    logs / "claude-review.jsonl", logs / "claude-review.err")
-            seconds += more
-            results.append(claude_result((logs / "claude-review.jsonl").read_text()))
-    sweep_workers(trial_dir)
-    result = merge_results(results)
-    if status == "ok" and not result:
-        status = "no result"
-    elif status == "ok" and (result.get("is_error") or result.get("subtype") != "success"):
-        status = f"agent stopped: {result.get('subtype')}"  # e.g. error_max_turns; still graded below
-    if hit_usage_limit(*logs.glob("claude*.jsonl"), *logs.glob("worker-*.jsonl")):
-        status = "usage limit"  # not an agent result; the run stops after this trial
-    calls = worker_calls(trial_dir)
-    row.update(seconds=seconds, status=status, claude=result, workers=calls,
-               codex_usage=sum_usage(c.get("usage") for c in calls if c["agent"] == "codex"),
-               worker_cost=sum(c.get("cost") or 0 for c in calls if c["agent"] == "claude"))
-    if kind == "workflow":
-        folder = SCRATCH / row["ticket"]
+    ticket = None
+
+    def archive_and_clean_scratch():
+        if not ticket:
+            return
+        folder = SCRATCH / ticket
         if folder.exists():
             shutil.copytree(folder, logs / "scratch-final", dirs_exist_ok=True)
             shutil.rmtree(folder, ignore_errors=True)
-    row["tests"] = grade(case, repo, trial_dir)
-    row["quality"] = quality(repo, args.quality_cmd)
-    row["pushed"] = git(origin, "rev-parse", "main") != git(repo, "rev-parse", "base")
-    if kind == "workflow":
-        row["facts"] = workflow_facts(trial_dir, repo, origin)
-    return row
+
+    try:
+        if kind == "workflow":
+            # The workflow's scripts keep ticket folders in /tmp/<ticket>, so each trial gets its own ticket id.
+            ticket = f"EVAL-{time.time_ns() // 1000 % 10**12}"
+            row.update(ref=ref, sha=install(ref, Path(env["HOME"]), trial_dir, case, args), ticket=ticket)
+            # The marker keeps archive(), the Ticket Board and stats.py in your own sessions away from this folder.
+            # It is in place before the folder gets its ticket name, so no sweep sees the folder unmarked.
+            folder = Path(tempfile.mkdtemp(dir=SCRATCH))
+            (folder / ".eval-trial").write_text("eval/run.py trial: not a real ticket\n")
+            folder.rename(SCRATCH / ticket)
+            system = system_prompt("workflow.md", args, TICKET=ticket)
+            if use_ckpt:
+                setup_workflow_checkpoint(case, trial_dir, repo, env, ticket, args)
+                system += (
+                    "\n- Checkpoint mode: HEAD (`checkpoint`) is a saved builder commit and round 1 is already saved. "
+                    "Do not run `pipeline.py init` or rebuild from scratch; start with `pipeline.py next --ticket "
+                    f"{ticket}`.\n"
+                )
+            status, seconds = run_proc(orchestrator_argv(args, system, env=env), repo, env, f"{ticket}: {prompt}",
+                                       args.minutes * 60, logs / "claude.jsonl", logs / "claude.err")
+            results = [claude_result((logs / "claude.jsonl").read_text())]
+        else:
+            system = system_prompt("baseline.md", args)
+            if use_ckpt:
+                status, seconds = run_proc(orchestrator_argv(args, system, None, env), repo, env,
+                                           (EVAL / "arms" / "self-review.md").read_text(), args.minutes * 60,
+                                           logs / "claude-review.jsonl", logs / "claude-review.err")
+                results = [claude_result((logs / "claude-review.jsonl").read_text())]
+            else:
+                status, seconds = run_proc(orchestrator_argv(args, system, env=env), repo, env, prompt,
+                                           args.minutes * 60, logs / "claude.jsonl", logs / "claude.err")
+                results = [claude_result((logs / "claude.jsonl").read_text())]
+                session = worker.claude_final((logs / "claude.jsonl").read_text())[0]
+                if status == "ok" and session and time.time() < deadline:
+                    status, more = run_proc(orchestrator_argv(args, system, session, env), repo, env,
+                                            (EVAL / "arms" / "self-review.md").read_text(),
+                                            max(1, deadline - time.time()),
+                                            logs / "claude-review.jsonl", logs / "claude-review.err")
+                    seconds += more
+                    results.append(claude_result((logs / "claude-review.jsonl").read_text()))
+        sweep_workers(trial_dir)
+        result = merge_results(results)
+        if status == "ok" and not result:
+            status = "no result"
+        elif status == "ok" and (result.get("is_error") or result.get("subtype") != "success"):
+            status = f"agent stopped: {result.get('subtype')}"  # e.g. error_max_turns; still graded below
+        if hit_usage_limit(*logs.glob("claude*.jsonl"), *logs.glob("worker-*.jsonl")):
+            status = "usage limit"  # not an agent result; the run stops after this trial
+        calls = worker_calls(trial_dir)
+        row.update(seconds=seconds, status=status, claude=result, workers=calls,
+                   codex_usage=sum_usage(c.get("usage") for c in calls if c["agent"] == "codex"),
+                   worker_cost=sum(c.get("cost") or 0 for c in calls if c["agent"] == "claude"))
+        archive_and_clean_scratch()
+        row["tests"] = grade(case, repo, trial_dir)
+        row["quality"] = quality(repo, args.quality_cmd)
+        row["pushed"] = git(origin, "rev-parse", "main") != git(repo, "rev-parse", "base")
+        if kind == "workflow":
+            row["facts"] = workflow_facts(trial_dir, repo, origin)
+        return row
+    finally:
+        archive_and_clean_scratch()
 
 
 def merge_results(results):
@@ -453,15 +592,39 @@ def unittest_results(cwd, command, ids=None):
         for line in out.stdout.splitlines():
             for tag in ("PASSED", "FAILED", "ERROR"):
                 if line.startswith(tag + " "):
-                    ran[line.split(" ", 1)[1].split(" - ")[0]] = tag
+                    ran[line.split(" ", 1)[1].split(" - ")[0].strip()] = tag
         outcome = {}
         for i in ids:
             mine = [r for n, r in ran.items() if n == i or n.startswith(i + "[")]
             outcome[i] = "ok" if mine and all(r == "PASSED" for r in mine) else "fail"
         return outcome, out.returncode
     # Python 3.11+ prints "test_x (pkg.mod.Class.test_x)"; older versions omit the method name.
-    return {m[1] if m[1].endswith("." + m[0]) else f"{m[1]}.{m[0]}": m[2]
-            for m in TEST_LINE.findall(out.stderr + out.stdout)}, out.returncode
+    parsed = {m[1] if m[1].endswith("." + m[0]) else f"{m[1]}.{m[0]}": m[2]
+              for m in TEST_LINE.findall(out.stderr + out.stdout)}
+    if parsed:
+        return parsed, out.returncode
+    ran = {}
+    for line in out.stdout.splitlines():
+        for tag in ("PASSED", "FAILED", "ERROR"):
+            if line.startswith(tag + " "):
+                ran[line.split(" ", 1)[1].split(" - ")[0].strip()] = "ok" if tag == "PASSED" else "fail"
+    return ran, out.returncode
+
+
+def import_failure_matcher(key, after):
+    """Return a predicate matching `after` test keys for a base collection/import failure, or None."""
+    if key.startswith("unittest.loader._FailedTest."):
+        mod = key.removeprefix("unittest.loader._FailedTest.")
+        return lambda a: a.startswith(mod + ".")
+    if "::" not in key and (key.endswith(".py") or "/" in key or any("::" in a for a in after)):
+        if key == "conftest.py" or key.endswith("/conftest.py"):
+            prefix = key.removesuffix("conftest.py")
+            return lambda a: "::" in a and a.startswith(prefix)
+        if key.endswith(".py"):
+            return lambda a: a.startswith(key + "::")
+        prefix = key.rstrip("/") + "/"
+        return lambda a: "::" in a and a.startswith(prefix)
+    return None
 
 
 def grade(case, repo, trial_dir):
@@ -484,9 +647,20 @@ def grade(case, repo, trial_dir):
     (base, _), (after, after_exit) = results["base"], results["after"]
     if not base:
         raise RuntimeError(f"hidden tests didn't run on base for {case['id']}: fix the case")
-    f2p = [t for t, r in base.items() if r != "ok"]
-    p2p = [t for t, r in base.items() if r == "ok"]
-    failing = sorted(t for t, r in {**dict.fromkeys(base, None), **after}.items() if r != "ok")
+    base_clean = {}
+    expanded_f2p = []
+    for t, r in base.items():
+        if r != "ok" and (matcher := import_failure_matcher(t, after)) and (matched := sorted(a for a in after if matcher(a))):
+            expanded_f2p.extend(matched)
+            continue
+        base_clean[t] = r
+    f2p = [t for t, r in base_clean.items() if r != "ok"]
+    for t in expanded_f2p:
+        if t not in f2p and t not in base_clean:
+            f2p.append(t)
+    p2p = [t for t, r in base_clean.items() if r == "ok"]
+    failing = sorted(t for t, r in {**dict.fromkeys(base_clean, None), **dict.fromkeys(expanded_f2p, None), **after}.items()
+                     if r != "ok")
     return {
         "fail_to_pass": sum(after.get(t) == "ok" for t in f2p), "fail_to_pass_total": len(f2p),
         "pass_to_pass": sum(after.get(t) == "ok" for t in p2p), "pass_to_pass_total": len(p2p),
@@ -568,6 +742,105 @@ def preflight(args):
     return ok
 
 
+def sha256_tree(path):
+    """Deterministic SHA-256 over all files inside `path`, or '' when absent."""
+    p = Path(path)
+    if not p.is_dir():
+        return ""
+    h = hashlib.sha256()
+    for f in sorted(x for x in p.rglob("*") if x.is_file()):
+        h.update(f.relative_to(p).as_posix().encode() + b"\0" + f.read_bytes() + b"\0")
+    return h.hexdigest()
+
+
+def baseline_cache_key(case, trial_num, args):
+    """Cache key for a baseline trial: case, base, prompts, checkpoint, model, hidden tests, and repeat."""
+    payload = {
+        "v": 1,
+        "case": case["id"],
+        "case_json": hashlib.sha256((case["dir"] / "case.json").read_bytes()).hexdigest()
+        if (case["dir"] / "case.json").exists() else "",
+        "prompt": hashlib.sha256((case["dir"] / "prompt.md").read_bytes()).hexdigest(),
+        "base": case.get("base") or (case.get("git") or {}).get("base") or sha256_tree(case["dir"] / "repo"),
+        "overlay": sha256_tree(case["dir"] / "overlay"),
+        "hidden": sha256_tree(case["dir"] / "hidden"),
+        "checkpoint": bool(getattr(args, "checkpoint", False)),
+        "checkpoint_tree": sha256_tree(case["dir"] / "checkpoint") if getattr(args, "checkpoint", False) else "",
+        "live": bool(args.live),
+        "claude_model": args.claude_model,
+        "claude_effort": args.claude_effort,
+        "max_turns": args.max_turns,
+        "minutes": args.minutes,
+        "quality_cmd": args.quality_cmd,
+        "prompts": hashlib.sha256(
+            (EVAL / "arms" / "baseline.md").read_bytes() + (EVAL / "arms" / "self-review.md").read_bytes()
+        ).hexdigest(),
+        "fake": "" if args.live else sha256_tree(case["dir"] / "fake"),
+        "trial": trial_num,
+    }
+    digest = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
+    return f"{safe(case['id'])}-{digest[:16]}"
+
+
+def save_baseline_cache(cache_dir, key, row, repo):
+    entry = Path(cache_dir) / key
+    tmp = entry.with_name(f".{key}.{os.getpid()}.tmp")
+    shutil.rmtree(tmp, ignore_errors=True)
+    tmp.mkdir(parents=True, exist_ok=True)
+    (tmp / "row.json").write_text(json.dumps(row))
+    (tmp / "change.diff").write_bytes(change_diff_bytes(repo, binary=True))
+    shutil.rmtree(entry, ignore_errors=True)
+    tmp.rename(entry)
+
+
+def load_baseline_cache(cache_dir, key, case, trial_dir):
+    """Restore a cached baseline row and repo state into `trial_dir`, or return None on miss."""
+    entry = Path(cache_dir) / key
+    row_file, diff_file = entry / "row.json", entry / "change.diff"
+    if not (row_file.exists() and diff_file.exists()):
+        return None
+    repo, _origin = stage(case, trial_dir, use_checkpoint=False)
+    diff_bytes = diff_file.read_bytes()
+    if diff_bytes.strip():
+        r = subprocess.run(["git", "-C", str(repo), "apply", "--whitespace=nowarn", "-"],
+                           input=diff_bytes, capture_output=True, check=False)
+        if r.returncode != 0:
+            raise RuntimeError(
+                f"cached baseline diff failed for {case['id']}: {r.stderr.decode(errors='replace')[:300]}")
+        env = {**os.environ, "GIT_AUTHOR_NAME": "Eval", "GIT_AUTHOR_EMAIL": "eval@localhost",
+               "GIT_COMMITTER_NAME": "Eval", "GIT_COMMITTER_EMAIL": "eval@localhost"}
+        git(repo, "add", "-A")
+        if git(repo, "status", "--porcelain"):
+            git(repo, "commit", "-qm", "cached baseline", env=env)
+    row = json.loads(row_file.read_text())
+    row["cached"] = True
+    return row
+
+
+def trial_cost(row):
+    claude_cost = (row.get("claude") or {}).get("total_cost_usd")
+    return float(claude_cost or 0) + float(row.get("worker_cost") or 0)
+
+
+def trial_codex_calls(row):
+    return sum(1 for w in (row.get("workers") or []) if w.get("agent") == "codex")
+
+
+def hidden_score(row):
+    t = row.get("tests")
+    if not t:
+        return None
+    return (1 if t.get("solved") else 0, t.get("fail_to_pass", 0), t.get("pass_to_pass", 0))
+
+
+def defect_score(row):
+    if row.get("status") != "ok":
+        return None
+    vb = sum(d.get("severity") == "blocking" for d in row.get("verified", []))
+    vs = sum(d.get("severity") == "should_fix" for d in row.get("verified", []))
+    return (-vb, -vs)
+
+
 def run(args):
     if args.live and not preflight(args):
         sys.exit("Preflight failed; nothing was run.")
@@ -578,47 +851,108 @@ def run(args):
                 resolve(ref)
         except subprocess.CalledProcessError:
             sys.exit(f"no commit for {a}")
+    cases_dir = resolve_cases_dir(args)
+    cases = load_cases(args.case, cases_dir)
+    if not cases:
+        sys.exit(f"No matching cases in {cases_dir}.")
+    cache_dir = resolve_cache_dir(args)
     out = Path(args.output) / time.strftime("%Y%m%d-%H%M%S")
     out.mkdir(parents=True)
-    cases = load_cases(args.case, args.cases)
-    if not cases:
-        sys.exit("No matching cases.")
     rng = random.Random(args.seed)
     meta = {k: v for k, v in vars(args).items() if k != "func"}
-    (out / "run.json").write_text(json.dumps({**meta, "arms": arms, "started": time.strftime("%FT%T%z")}, indent=2))
+    run_meta = {**meta, "arms": arms, "cases_dir": str(cases_dir), "cache_dir": str(cache_dir) if cache_dir else None,
+                "started": time.strftime("%FT%T%z")}
+    (out / "run.json").write_text(json.dumps(run_meta, indent=2))
+    spent_usd, codex_calls, stopped_reason = 0.0, 0, None
+    all_rows = []
     with open(out / "results.jsonl", "a") as results:
-        for case in cases:
-            for trial in range(1, args.repeats + 1):
+        for trial_num in range(1, args.repeats + 1):
+            if stopped_reason:
+                break
+            for case in cases:
+                if args.max_cost_usd is not None and spent_usd >= args.max_cost_usd:
+                    stopped_reason = f"spend cap reached: ${spent_usd:.2f} >= ${args.max_cost_usd:.2f}"
+                    break
+                if args.max_codex_calls is not None and codex_calls >= args.max_codex_calls:
+                    stopped_reason = f"codex call cap reached: {codex_calls} >= {args.max_codex_calls}"
+                    break
                 order = list(arms)
-                rng.shuffle(order)  # random arm order per trial
+                rng.shuffle(order)  # random arm order within each pair
+                pair_rows = []
                 for arm in order:
-                    trial_dir = out / f"{case['id']}-{safe(arm)}-{trial}"
+                    trial_dir = out / f"{case['id']}-{safe(arm)}-{trial_num}"
                     trial_dir.mkdir()
                     if not args.live and (case["dir"] / "fake").exists():
                         shutil.copytree(case["dir"] / "fake", trial_dir / "case")
-                    print(f"{case['id']} {arm} #{trial} …", flush=True)
-                    try:
-                        row = task_trial(case, arm, trial_dir, args)
-                    except Exception as e:  # noqa: BLE001 - an infrastructure failure, never an agent result
-                        row = {"status": "harness error", "error": f"{type(e).__name__}: {e}"[:300]}
-                    row = {"case": case["id"], "arm": arm, "trial": trial, "live": args.live, **row}
+                    row = None
+                    cache_key = baseline_cache_key(case, trial_num, args) if (cache_dir and arm == "baseline") else None
+                    if cache_key:
+                        row = load_baseline_cache(cache_dir, cache_key, case, trial_dir)
+                    if row is not None:
+                        print(f"{case['id']} {arm} #{trial_num} … cached", flush=True)
+                    else:
+                        print(f"{case['id']} {arm} #{trial_num} …", flush=True)
+                        try:
+                            row = task_trial(case, arm, trial_dir, args)
+                        except Exception as e:  # noqa: BLE001 - an infrastructure failure, never an agent result
+                            row = {"status": "harness error", "error": f"{type(e).__name__}: {e}"[:300]}
+                        else:
+                            if cache_key and row.get("status") == "ok":
+                                save_baseline_cache(cache_dir, cache_key, row, trial_dir / "repo")
+                        spent_usd += trial_cost(row)
+                        codex_calls += trial_codex_calls(row)
+                    row = {"case": case["id"], "arm": arm, "trial": trial_num, "live": args.live, **row}
                     results.write(json.dumps(row) + "\n")
                     results.flush()
+                    all_rows.append(row)
+                    pair_rows.append(row)
                     print(f"  {row['status']}", flush=True)
                     if row["status"] == "usage limit":
+                        run_meta["stopped"] = "subscription usage limit hit"
+                        (out / "run.json").write_text(json.dumps(run_meta, indent=2))
                         sys.exit(f"Stopped: a subscription usage limit was hit. Results so far are in {out}; "
                                  "rerun the remaining cases after it resets.")
                     if not args.keep:
                         shutil.rmtree(trial_dir / "home", ignore_errors=True)  # holds the auth copy
+                if len(arms) >= 2 and len({r["arm"] for r in pair_rows}) >= 2:
+                    write_report(out, print_out=False)
+                    base_arm = arms[0]
+                    for other_arm in arms[1:]:
+                        st = stats.paired_sign_test(all_rows, base_arm, other_arm, hidden_score)
+                        print(f"  pair {case['id']} #{trial_num} ({other_arm} vs {base_arm} hidden): "
+                              f"{st['wins']}W/{st['losses']}L/{st['ties']}T, p={st['p']:.3g}", flush=True)
+    if stopped_reason:
+        run_meta["stopped"] = stopped_reason
+        (out / "run.json").write_text(json.dumps(run_meta, indent=2))
+        print(f"Stopped: {stopped_reason}. Results so far are in {out}.")
     print(out)
-    report(argparse.Namespace(results=out))
+    write_report(out, print_out=True)
 
 
 def report(args):
-    rows = [json.loads(line) for line in (Path(args.results) / "results.jsonl").read_text().splitlines()]
-    md = [f"# Eval results: {Path(args.results).name}", ""]
+    write_report(Path(args.results), print_out=True)
+
+
+def write_report(results_dir, print_out=True):
+    results_dir = Path(results_dir)
+    raw = (results_dir / "results.jsonl").read_text()
+    rows = [json.loads(line) for line in raw.splitlines() if line.strip()]
+    run_file = results_dir / "run.json"
+    run_meta = {}
+    if run_file.exists():
+        try:
+            run_meta = json.loads(run_file.read_text())
+        except ValueError:
+            run_meta = {}
+    judge_file = results_dir / "judge" / "judge.jsonl"
+    jrows = [json.loads(line) for line in judge_file.read_text().splitlines() if line.strip()] if judge_file.exists() else []
+    md = [f"# Eval results: {results_dir.name}", ""]
     if any(not r.get("live") for r in rows):
         md += ["> Fake agents: these numbers test the harness, not the workflow.", ""]
+    if run_meta.get("stopped"):
+        md += [f"> Stopped early: {run_meta['stopped']}.", ""]
+    if any(r.get("cached") for r in rows):
+        md += ["> Cached baseline rows reuse stored results and diffs; cached hits do not consume spend caps.", ""]
 
     def stat(values):
         values = [v for v in values if v is not None]
@@ -629,7 +963,8 @@ def report(args):
             return f"{v:,.0f}" if abs(v) >= 100 else f"{v:.3g}"
         return num(mean) + (f" ({num(min(values))}–{num(max(values))})" if len(values) > 1 else "")
 
-    arms = list(dict.fromkeys(r["arm"] for r in rows))
+    seen_arms = list(dict.fromkeys(r["arm"] for r in rows))
+    arms = [a for a in (run_meta.get("arms") or []) if a in seen_arms] + [a for a in seen_arms if a not in (run_meta.get("arms") or [])]
     md += ["## Hidden tests and cost", "",
            ("| Case | Arm | Trials ok | Solved | Hidden fail→pass | Broke pass→pass | Minutes | Claude tokens out | "
             "Codex tokens out | Est. Claude cost $ | New lint issues |"),
@@ -653,6 +988,20 @@ def report(args):
                 f"{stat(cost)} | "
                 f"{stat([(r.get('quality') or {}).get('new') for r in rs])} |")
     md.append("")
+    if len(arms) >= 2:
+        base_arm = arms[0]
+        md += ["## Paired comparison", "",
+               "| Measure | Comparison | Wins | Losses | Ties | n | Sign test p |",
+               "|---|---|---|---|---|---|---|"]
+        for other_arm in arms[1:]:
+            st = stats.paired_sign_test(rows, base_arm, other_arm, hidden_score)
+            md.append(f"| Hidden tests | {other_arm} vs {base_arm} | {st['wins']} | {st['losses']} | "
+                      f"{st['ties']} | {st['n']} | {st['p']:.3g} |")
+            if jrows:
+                dj = stats.paired_sign_test(jrows, base_arm, other_arm, defect_score)
+                md.append(f"| Verified defects (fewer wins) | {other_arm} vs {base_arm} | {dj['wins']} | "
+                          f"{dj['losses']} | {dj['ties']} | {dj['n']} | {dj['p']:.3g} |")
+        md.append("")
     wf = [r for r in rows if r.get("facts")]
     if wf:
         md += ["## Workflow arms", "",
@@ -668,115 +1017,537 @@ def report(args):
         md += ["## Trials that didn't finish cleanly", ""]
         md += [f"- {r['case']} {r['arm']} #{r['trial']}: {r['status']} {r.get('error', '')}".rstrip() for r in failed]
         md.append("")
+    if jrows:
+        md += ["## Verified defects", "",
+               "| Case | Arm | Judged | Verified blocking | Verified should-fix | Verified total | Unverified claims |",
+               "|---|---|---|---|---|---|---|"]
+        for case, arm, judged, vb, vs, vt, unv in defect_summary(jrows, arms):
+            md.append(f"| {case} | {arm} | {judged} | {vb} | {vs} | {vt} | {unv} |")
+        md.append("")
+        spot_file = results_dir / "judge" / "spot-check.json"
+        if spot_file.exists():
+            spot = json.loads(spot_file.read_text())
+            if spot:
+                md += ["## Spot check", ""]
+                for s in spot:
+                    repro_ref = f" (repro: judge/{s['repro_file']})" if s.get("repro_file") else ""
+                    md.append(f"- {s['case']} {s['arm']} #{s['trial']} [{s['severity']}] `{s['file']}`: "
+                              f"{s['defect']}{repro_ref}")
+                md.append("")
     text = "\n".join(md)
-    (Path(args.results) / "report.md").write_text(text)
-    print(text)
+    (results_dir / "report.md").write_text(text)
+    if print_out:
+        print(text)
 
 
-# ---------- blind A/B judge ----------
-# shortcut: the side-by-side judge stays until the verified-defect judge (REDESIGN.md step 2) replaces it.
+# ---------- verified-defect judge ----------
 
-TRIAL_DIR = re.compile(r"^(.+?)-(baseline|workflow(?:@[\w.@-]+)?)-(\d+)$")
-
-
-def change_diff(repo):
-    """Everything the agent changed against `base`: committed, staged, unstaged and untracked."""
+def change_diff_bytes(repo, binary=False):
+    """Raw git diff bytes against `base`: committed, staged, unstaged and untracked."""
     with tempfile.TemporaryDirectory() as d:
         env = {**os.environ, "GIT_INDEX_FILE": str(Path(d) / "index")}
         git(repo, "read-tree", "HEAD", env=env)
         git(repo, "add", "-A", env=env)
-        return git(repo, "diff", "--cached", "base", env=env)
+        args = ["diff", "--cached", *(["--binary"] if binary else []), "base"]
+        return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, env=env, check=True).stdout
 
 
-def parse_verdict(text):
-    m = re.search(r"\{.*\}", text or "", re.DOTALL)
-    try:
-        v = json.loads(m.group(0)) if m else None
-    except ValueError:
+def change_diff(repo, binary=False):
+    """Everything the agent changed against `base`: committed, staged, unstaged and untracked."""
+    return change_diff_bytes(repo, binary=binary).decode(errors="replace").strip()
+
+
+def parse_defects(text):
+    """Extract the `defects` list from the judge's JSON reply, or None if missing or invalid."""
+    if not isinstance(text, str):
         return None
-    return v if isinstance(v, dict) and isinstance(v.get("A"), list) and isinstance(v.get("B"), list) else None
+    candidates = [text.strip()]
+    candidates += reversed(re.findall(r"```(?:json)?\s*(\{.*?\})\s*```", text, re.DOTALL))
+    if m := re.search(r"\{.*\}", text, re.DOTALL):
+        candidates.append(m.group(0))
+    for raw in candidates:
+        if not raw:
+            continue
+        try:
+            obj = json.loads(raw)
+        except ValueError:
+            continue
+        if isinstance(obj, dict) and isinstance(obj.get("defects"), list) and all(isinstance(d, dict) for d in obj["defects"]):
+            return obj["defects"]
+    return None
 
 
-def unblind(verdict, order, arms=("baseline", "workflow")):
-    """order "fwd": A was arms[0], B arms[1]; "rev": the reverse."""
-    arm = dict(zip("AB", arms if order == "fwd" else arms[::-1]))
-    return {arm["A"]: verdict["A"], arm["B"]: verdict["B"],
-            "prefer": arm.get(verdict.get("prefer"), "tie"), "why": verdict.get("why")}
+def case_source(case):
+    """External git repo path for a case, or None when it uses its own repo/ folder."""
+    src = case.get("source")
+    if src and src not in ("repo", "repo/"):
+        p = Path(src).expanduser()
+        return p if p.is_absolute() else (case["dir"] / p).resolve()
+    if g := case.get("git"):
+        return Path(g["mirror"]).expanduser()
+    return None
 
 
-def finished_trials(dirs, arms=("baseline", "workflow")):
-    """{(case, n): {arm: repo}} for trials of both arms that finished without a usage limit or harness error."""
-    pairs = {}
+def reference_repo(case, trial_repo, dest):
+    """Build a clean directory containing the reference implementation for `case`."""
+    dest = Path(dest)
+    dest.mkdir(parents=True, exist_ok=True)
+    ref_diff = case["dir"] / "reference.diff"
+    if ref_diff.exists():
+        ext = case_source(case)
+        if ext is not None:
+            sha = case.get("base") or (case.get("git") or {}).get("base")
+            export(ext, sha, dest)
+        else:
+            export(trial_repo, "base", dest)
+        diff_bytes = ref_diff.read_bytes()
+        if diff_bytes.strip():
+            git(dest, "init", "-q")
+            r = subprocess.run(["git", "-C", str(dest), "apply", "--whitespace=nowarn", "-"],
+                               input=diff_bytes, capture_output=True, check=False)
+            if r.returncode != 0:
+                raise RuntimeError(
+                    f"reference.diff failed to apply for {case['id']}: {r.stderr.decode(errors='replace')[:300]}")
+            shutil.rmtree(dest / ".git", ignore_errors=True)
+        return dest
+    sol = case["dir"] / "fake" / "solution"
+    if sol.exists():
+        export(trial_repo, "base", dest)
+        shutil.copytree(sol, dest, dirs_exist_ok=True)
+        return dest
+    raise RuntimeError(f"case {case['id']} has neither reference.diff nor fake/solution")
+
+
+def safe_repro_path(test_path, arm_repo, ref_repo):
+    """Return a safe relative POSIX path inside both repos that overwrites no existing file, or None."""
+    if not isinstance(test_path, str) or not test_path.strip():
+        return None
+    if any(c in test_path for c in ("\x00", "\n", "\r")) or test_path.startswith("/"):
+        return None
+    rel = Path(test_path)
+    if rel.is_absolute() or not rel.parts or any(p in ("", ".", "..", ".git") for p in rel.parts):
+        return None
+    for root in (arm_repo, ref_repo):
+        base = Path(root).resolve()
+        target = (base / rel).resolve()
+        if not target.is_relative_to(base) or (base / rel).exists():
+            return None
+        if any(parent != Path(".") and (base / parent).is_file() for parent in rel.parents):
+            return None
+    return rel.as_posix()
+
+
+def run_repro(cwd, command, env, timeout=120):
+    """Run a reproduction test in its own process group; return (exit_code_or_timeout, combined_output)."""
+    p = subprocess.Popen(command, shell=True, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
+    try:
+        out, _ = p.communicate(timeout=timeout)
+        rc = p.returncode
+    except subprocess.TimeoutExpired:
+        kill_group(p.pid, signal.SIGTERM)
+        deadline = time.time() + 5
+        while time.time() < deadline and group_alive(p.pid):
+            p.poll()
+            time.sleep(0.1)
+        kill_group(p.pid, signal.SIGKILL)
+        out, _ = p.communicate()
+        rc = "timeout"
+    kill_group(p.pid, signal.SIGKILL)
+    p.wait()
+    return rc, out
+
+
+def format_repro_cmd(template, rel, trial_dir):
+    cmd = template.replace("{trial}", str(trial_dir))
+    quoted = shlex.quote(rel)
+    return cmd.replace("{test}", quoted) if "{test}" in cmd else f"{cmd} {quoted}"
+
+
+def verify_defect(claim, case, arm_repo, ref_repo, trial_dir):
+    """Verify a claimed defect by running its test on the arm's repo and on the reference.
+
+    Returns (True, verified_record) when the test fails on the arm and passes on the reference,
+    or (False, unverified_record) with the rejection reason otherwise.
+    """
+    sev = str(claim.get("severity") or "should_fix").strip().lower().replace("-", "_")
+    if sev not in ("blocking", "should_fix"):
+        sev = "should_fix"
+    info = {
+        "severity": sev,
+        "file": str(claim.get("file") or ""),
+        "defect": str(claim.get("defect") or ""),
+        "scenario": str(claim.get("scenario") or ""),
+        "test_path": str(claim.get("test_path") or ""),
+    }
+    rel = safe_repro_path(claim.get("test_path"), arm_repo, ref_repo)
+    if not rel:
+        return False, {**info, "reason": "invalid or colliding test_path"}
+    code = claim.get("test_code")
+    if not isinstance(code, str) or not code.strip():
+        return False, {**info, "reason": "missing test_code"}
+    cmd = format_repro_cmd(case.get("repro_cmd") or "python3 -B -m unittest -v {test}", rel, trial_dir)
+    with tempfile.TemporaryDirectory() as d:
+        tmp = Path(d)
+        env = clean_env(tmp / "home")
+        if case.get("path"):
+            env["PATH"] = os.pathsep.join([*(str(trial_dir / p) for p in case["path"]), env["PATH"]])
+        arm_copy = tmp / "arm"
+        shutil.copytree(arm_repo, arm_copy, ignore=shutil.ignore_patterns(".git"), symlinks=True)
+        (arm_copy / rel).parent.mkdir(parents=True, exist_ok=True)
+        (arm_copy / rel).write_text(code)
+        arm_rc, _ = run_repro(arm_copy, cmd, env)
+        if arm_rc == "timeout":
+            return False, {**info, "reason": "test timed out on arm", "arm_exit": arm_rc}
+        if arm_rc == 0:
+            return False, {**info, "reason": "test passed on arm", "arm_exit": arm_rc}
+        ref_copy = tmp / "ref"
+        shutil.copytree(ref_repo, ref_copy, ignore=shutil.ignore_patterns(".git"), symlinks=True)
+        (ref_copy / rel).parent.mkdir(parents=True, exist_ok=True)
+        (ref_copy / rel).write_text(code)
+        ref_rc, ref_out = run_repro(ref_copy, cmd, env)
+        if ref_rc == "timeout":
+            return False, {**info, "reason": "test timed out on reference", "arm_exit": arm_rc, "ref_exit": ref_rc}
+        if ref_rc != 0:
+            return False, {**info, "reason": "test failed on reference", "arm_exit": arm_rc, "ref_exit": ref_rc}
+        if re.search(r"^Ran 0 tests\b", ref_out, re.MULTILINE):
+            return False, {**info, "reason": "no tests ran on reference", "arm_exit": arm_rc, "ref_exit": ref_rc}
+        return True, {**info, "test_path": rel, "test_code": code, "arm_exit": arm_rc, "ref_exit": ref_rc}
+
+
+def pick_spot_check(rows, limit=3, seed=None):
+    """Select up to `limit` verified defects at random across rows for manual review."""
+    pool = []
+    for r in rows:
+        for d in r.get("verified", []):
+            pool.append({"case": r["case"], "arm": r["arm"], "trial": r["trial"], **d})
+    if len(pool) <= limit:
+        return pool
+    return random.Random(seed).sample(pool, limit)
+
+
+def finished_trials(dirs, arms=None, cases=None):
+    """{(case, arm, trial): repo} for trials that finished without a usage limit or harness error."""
+    trials = {}
+    wanted_arms = set(arms) if arms else None
+    wanted_cases = set(cases) if cases else None
     for d in dirs:
-        rows = [json.loads(line) for line in (d / "results.jsonl").read_text().splitlines()]
-        bad = {(r["case"], safe(r["arm"]), r["trial"]) for r in rows if r["status"] in ("usage limit", "harness error")}
-        for t in sorted(d.iterdir()):
-            m = TRIAL_DIR.match(t.name)
-            if m and m[2] in arms and (t / "repo").exists() and (m[1], m[2], int(m[3])) not in bad:
-                pairs.setdefault((m[1], int(m[3])), {}).setdefault(m[2], t / "repo")
-    return {k: v for k, v in pairs.items() if len(v) == 2}
+        rfile = d / "results.jsonl"
+        if not rfile.exists():
+            continue
+        for line in rfile.read_text().splitlines():
+            if not line.strip():
+                continue
+            r = json.loads(line)
+            if r.get("status") in ("usage limit", "harness error"):
+                continue
+            if wanted_arms and r["arm"] not in wanted_arms:
+                continue
+            if wanted_cases and r["case"] not in wanted_cases:
+                continue
+            repo = d / f"{r['case']}-{safe(r['arm'])}-{r['trial']}" / "repo"
+            if repo.exists():
+                trials.setdefault((r["case"], r["arm"], r["trial"]), repo)
+    return trials
+
+
+def defect_counts(rows):
+    """Return (verified_blocking, verified_should_fix, verified_total, unverified) across judge rows."""
+    vb = sum(sum(d.get("severity") == "blocking" for d in r.get("verified", [])) for r in rows)
+    vs = sum(sum(d.get("severity") == "should_fix" for d in r.get("verified", [])) for r in rows)
+    unv = sum(len(r.get("unverified", [])) for r in rows)
+    return vb, vs, vb + vs, unv
+
+
+def defect_summary(jrows, arms=None):
+    """Per-(case, arm) counts: [(case, arm, judged, blocking, should_fix, total, unverified), ...]."""
+    seen = list(dict.fromkeys(r["arm"] for r in jrows))
+    ordered = [a for a in (arms or []) if a in seen] + [a for a in seen if a not in (arms or [])]
+    rows = []
+    for case in sorted({r["case"] for r in jrows}):
+        for arm in ordered:
+            rs = [r for r in jrows if r["case"] == case and r["arm"] == arm]
+            if rs:
+                rows.append((case, arm, len(rs), *defect_counts(rs)))
+    return rows
+
+
+def render_judge_md(rows, spot, live):
+    """Render verified-defect judge results, unverified claims, and spot checks as Markdown."""
+    md = ["# Verified-defect judge", ""]
+    if not live:
+        md += ["> Fake judge: these numbers test the harness, not the code.", ""]
+    md += ["| Case | Arm | Trial | Status | Verified blocking | Verified should-fix | Verified total | Unverified claims |",
+           "|---|---|---|---|---|---|---|---|"]
+    for r in rows:
+        vb, vs, vt, unv = defect_counts([r])
+        md.append(f"| {r['case']} | {r['arm']} | {r['trial']} | {r['status']} | {vb} | {vs} | {vt} | {unv} |")
+    md.append("")
+    md += ["## By case and arm", "",
+           "| Case | Arm | Judged | Verified blocking | Verified should-fix | Verified total | Unverified claims |",
+           "|---|---|---|---|---|---|---|"]
+    for case, arm, judged, vb, vs, vt, unv in defect_summary(rows):
+        md.append(f"| {case} | {arm} | {judged} | {vb} | {vs} | {vt} | {unv} |")
+    md.append("")
+    arms = list(dict.fromkeys(r["arm"] for r in rows))
+    md += ["## Arm totals", "",
+           "| Arm | Trials judged | Verified blocking | Verified should-fix | Verified total | Unverified claims |",
+           "|---|---|---|---|---|---|"]
+    for arm in arms:
+        rs = [r for r in rows if r["arm"] == arm]
+        vb, vs, vt, unv = defect_counts(rs)
+        md.append(f"| {arm} | {len(rs)} | {vb} | {vs} | {vt} | {unv} |")
+    md.append("")
+    md += ["## Verified defects", ""]
+    verified_lines = []
+    for r in rows:
+        for d in r["verified"]:
+            repro = f" (repro: `{d['repro_file']}`)" if d.get("repro_file") else ""
+            verified_lines.append(
+                f"- {r['case']} {r['arm']} #{r['trial']} [{d['severity']}] `{d['file']}`: {d['defect']}{repro}")
+    md += verified_lines or ["- None."]
+    md.append("")
+    unverified_lines = []
+    for r in rows:
+        for d in r["unverified"]:
+            unverified_lines.append(
+                f"- {r['case']} {r['arm']} #{r['trial']} [{d['severity']}] `{d['file']}`: "
+                f"{d['defect']} ({d['reason']})")
+    if unverified_lines:
+        md += ["## Unverified claims (not counted)", "", *unverified_lines, ""]
+    md += ["## Spot check", ""]
+    if not spot:
+        md += ["- No verified defects to spot-check.", ""]
+    else:
+        for s in spot:
+            md += [
+                f"### {s['case']} {s['arm']} #{s['trial']} [{s['severity']}] `{s['file']}`",
+                "",
+                f"- Defect: {s['defect']}",
+                f"- Scenario: {s['scenario']}",
+                f"- Test: `{s.get('repro_file') or s['test_path']}`",
+                "",
+                "```python",
+                s["test_code"].rstrip(),
+                "```",
+                "",
+            ]
+    return "\n".join(md)
 
 
 def judge(args):
-    """Blind A/B review of each case's diffs from two arms, twice with the labels swapped."""
-    dirs, arms = [Path(d) for d in args.results], tuple(safe(arm_label(a)) for a in args.arms)
-    cases = {c["id"]: c for c in load_cases(None, args.cases)}
-    pairs = {k: v for k, v in finished_trials(dirs, arms).items() if k[0] in cases}
-    if not pairs:
-        sys.exit(f"No case has a finished {arms[0]} and {arms[1]} trial with its repo.")
-    out = dirs[0] / f"judge-{arms[0]}-vs-{arms[1]}"
+    """Grade each arm's diff with a fresh Claude judge and verify every claimed defect by running its test."""
+    dirs = [Path(d) for d in args.results]
+    arms = [arm_label(a) for a in args.arm] if args.arm else None
+    cases_dir = resolve_cases_dir(args, dirs)
+    cases = {c["id"]: c for c in load_cases(args.case, cases_dir)}
+    trials = finished_trials(dirs, arms, set(cases))
+    if not trials:
+        sys.exit("No matching finished trials with repos found.")
+    out = dirs[0] / "judge"
     out.mkdir(exist_ok=True)
-    template = (EVAL / "arms" / "judge.md").read_text()
-    rows = []
-    for (case_id, n), repos in sorted(pairs.items()):
-        diffs = {arm: change_diff(repo) for arm, repo in repos.items()}
-        ticket = (cases[case_id]["dir"] / "prompt.md").read_text()
-        with tempfile.TemporaryDirectory() as base:  # the code before either change, for context
-            export(repos[arms[0]], "base", base)
-            for order in ("fwd", "rev"):
-                a, b = (diffs[arms[0]], diffs[arms[1]]) if order == "fwd" else (diffs[arms[1]], diffs[arms[0]])
-                prompt = template.replace("__TICKET__", ticket).replace("__A__", a).replace("__B__", b)
-                log = out / f"{case_id}-{n}-{order}.json"
+    repro_dir = out / "repro"
+    repro_dir.mkdir(exist_ok=True)
+    repro_base = repro_dir.resolve()
+    judge_jsonl = out / "judge.jsonl"
+    existing = {}
+    if judge_jsonl.exists():
+        for line in judge_jsonl.read_text().splitlines():
+            if line.strip():
+                prev = json.loads(line)
+                existing[(prev["case"], prev["arm"], prev["trial"])] = prev
+    template = (EVAL / "arms" / "defect-judge.md").read_text()
+    with tempfile.TemporaryDirectory() as refs_tmp:
+        refs = {}
+        for (case_id, arm, n), repo in sorted(trials.items()):
+            case = cases[case_id]
+            if case_id not in refs:
+                refs[case_id] = reference_repo(case, repo, Path(refs_tmp) / case_id)
+            diff = change_diff(repo)
+            ticket = (case["dir"] / "prompt.md").read_text()
+            test_cmd = case.get("repro_cmd") or "python3 -B -m unittest -v {test}"
+            prompt = template.replace("__TICKET__", ticket).replace("__DIFF__", diff).replace("__TEST_CMD__", test_cmd)
+            log = out / f"{case_id}-{safe(arm)}-{n}.json"
+            err_log = out / f"{case_id}-{safe(arm)}-{n}.err"
+            with tempfile.TemporaryDirectory() as judge_tmp:
+                base = Path(judge_tmp) / "base"
+                base.mkdir()
+                export(repo, "base", base)
+                home = Path(judge_tmp) / "home"
+                env = {**clean_env(home), "CLAUDE_CONFIG_DIR": str(home / ".claude")}
                 if args.live:
-                    home = out / "home"
-                    env = {**clean_env(home), "CLAUDE_CONFIG_DIR": str(home / ".claude"),
-                           "CLAUDE_CODE_OAUTH_TOKEN": os.environ.get("CLAUDE_CODE_OAUTH_TOKEN", "")}
-                    argv = [shutil.which("claude") or "claude", "-p", "--output-format", "json",
-                            "--model", args.claude_model, "--effort", args.claude_effort, "--max-turns", "60",
-                            "--permission-mode", "dontAsk", "--allowedTools", "Read", "Glob", "Grep",
-                            "--setting-sources", "project", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}']
-                    status, _ = run_proc(argv, base, env, prompt, args.minutes * 60, log, out / "judge.err")
-                    if hit_usage_limit(log):
-                        sys.exit(f"Stopped: a usage limit was hit. Judged so far: {out}")
-                    try:
-                        meta = json.loads(log.read_text())
-                    except ValueError:
-                        meta = {}
-                else:  # fake: no defects, a tie; tests the plumbing only
-                    status, meta = "ok", {"result": '{"A": [], "B": [], "prefer": "tie", "why": "fake"}'}
-                verdict = parse_verdict(meta.get("result"))
-                row = {"case": case_id, "trial": n, "order": order, "status": status if verdict else "unparsed",
-                       "cost": meta.get("total_cost_usd"), **(unblind(verdict, order, arms) if verdict else {})}
-                rows.append(row)
-                print(f"{case_id} #{n} {order}: {row.get('prefer', row['status'])}", flush=True)
-    (out / "judge.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+                    env["CLAUDE_CODE_OAUTH_TOKEN"] = os.environ.get("CLAUDE_CODE_OAUTH_TOKEN", "")
+                else:
+                    trial_case = repo.parent / "case"
+                    env["EVAL_FAKE_CASE"] = str(trial_case if trial_case.exists() else case["dir"] / "fake")
+                argv = [*agent_bin("claude", args), "-p", "--output-format", "json",
+                        "--model", args.claude_model, "--effort", args.claude_effort, "--max-turns", "60",
+                        "--permission-mode", "dontAsk", "--allowedTools", "Read", "Glob", "Grep",
+                        "--setting-sources", "project", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}']
+                status, _ = run_proc(argv, base, env, prompt, args.minutes * 60, log, err_log)
+            if hit_usage_limit(log, err_log):
+                merged = [existing[k] for k in sorted(existing)]
+                if merged:
+                    judge_jsonl.write_text("".join(json.dumps(r) + "\n" for r in merged))
+                sys.exit(f"Stopped: a usage limit was hit. Judged so far: {out}")
+            try:
+                meta = json.loads(log.read_text())
+            except ValueError:
+                meta = {}
+            claims = parse_defects(meta.get("result")) if status == "ok" else None
+            old_row = existing.get((case_id, arm, n)) or {}
+            for d in old_row.get("verified", []):
+                if rf := d.get("repro_file"):
+                    old_p = (out / rf).resolve()
+                    if old_p.is_relative_to(repro_base):
+                        old_p.unlink(missing_ok=True)
+            pat = re.compile(rf"^{re.escape(case_id)}-{re.escape(safe(arm))}-{n}-\d+$")
+            for old_f in repro_dir.glob(f"{case_id}-{safe(arm)}-{n}-*"):
+                if pat.match(old_f.stem):
+                    old_f.unlink(missing_ok=True)
+            verified, unverified = [], []
+            if claims is not None:
+                for idx, claim in enumerate(claims, 1):
+                    ok, item = verify_defect(claim, case, repo, refs[case_id], repo.parent)
+                    if ok:
+                        suffix = Path(item["test_path"]).suffix or ".py"
+                        saved_repro = repro_dir / f"{case_id}-{safe(arm)}-{n}-{idx}{suffix}"
+                        saved_repro.write_text(item["test_code"])
+                        item["repro_file"] = str(saved_repro.relative_to(out))
+                        verified.append(item)
+                    else:
+                        unverified.append(item)
+            row = {
+                "case": case_id,
+                "arm": arm,
+                "trial": n,
+                "live": args.live,
+                "status": status if claims is not None else ("unparsed" if status == "ok" else status),
+                "cost": meta.get("total_cost_usd"),
+                "verified": verified,
+                "unverified": unverified,
+            }
+            existing[(case_id, arm, n)] = row
+            print(f"{case_id} {arm} #{n}: {len(verified)} verified, {len(unverified)} unverified ({row['status']})",
+                  flush=True)
+    merged = [existing[k] for k in sorted(existing)]
+    judge_jsonl.write_text("".join(json.dumps(r) + "\n" for r in merged))
+    spot = pick_spot_check(merged, limit=3, seed=args.seed)
+    (out / "spot-check.json").write_text(json.dumps(spot, indent=2) + "\n")
+    md = render_judge_md(merged, spot, args.live)
+    (out / "judge.md").write_text(md)
+    print(md)
 
-    def count(r, arm, sev):
-        return sum(f.get("severity") == sev for f in r.get(arm, []))
-    x, y = arms
-    md = ["# Blind A/B judge", "", (f"| Case | Trial | Order | {x} blocking / should-fix | "
-          f"{y} blocking / should-fix | Prefers |"), "|---|---|---|---|---|---|"]
-    md += [f"| {r['case']} | {r['trial']} | {r['order']} | {count(r, x, 'blocking')} / "
-           f"{count(r, x, 'should_fix')} | {count(r, y, 'blocking')} / "
-           f"{count(r, y, 'should_fix')} | {r.get('prefer', r['status'])} |" for r in rows]
-    ok = [r for r in rows if "prefer" in r]
-    md += ["", (f"Preferred: {y} {sum(r['prefer'] == y for r in ok)}, {x} "
-           f"{sum(r['prefer'] == x for r in ok)}, tie {sum(r['prefer'] == 'tie' for r in ok)} "
-           f"of {len(ok)} judgements. Defects are the judge's claims: check them before you cite them.")]
-    if not args.live:
-        md.insert(1, "\n> Fake judge: these numbers test the harness, not the code.")
-    (out / "judge.md").write_text("\n".join(md) + "\n")
-    print("\n".join(md))
+
+def git_has_commit(cwd, ref):
+    return subprocess.run(["git", "-C", str(cwd), "cat-file", "-e", f"{ref}^{{commit}}"],
+                          check=False, capture_output=True).returncode == 0
+
+
+def import_case(args):
+    """Propose a private case in $EVAL_CASES from a local git repo and a PR or commit range."""
+    repo_path = Path(args.repo).expanduser().resolve()
+    if subprocess.run(["git", "-C", str(repo_path), "rev-parse", "--git-dir"],
+                      check=False, capture_output=True).returncode != 0:
+        sys.exit(f"Not a git repository: {repo_path}")
+    if not args.pr and not (args.base and args.head):
+        sys.exit("Provide --pr or both --base and --head.")
+    pr = {}
+    if args.pr:
+        gh_bin = json.loads(os.environ["EVAL_GH_BIN"]) if os.environ.get("EVAL_GH_BIN") else [shutil.which("gh") or "gh"]
+        p = subprocess.run(
+            [*gh_bin, "pr", "view", str(args.pr), "--json",
+             "number,title,body,baseRefOid,headRefOid,mergeCommit,files"],
+            cwd=repo_path, check=False, capture_output=True, text=True, stdin=subprocess.DEVNULL,
+        )
+        if p.returncode != 0:
+            sys.exit(f"gh pr view #{args.pr} failed: {(p.stdout + p.stderr).strip()}")
+        pr = json.loads(p.stdout)
+    if args.base and args.head:
+        try:
+            base_sha = git(repo_path, "rev-parse", "--verify", f"{args.base}^{{commit}}")
+            head_sha = git(repo_path, "rev-parse", "--verify", f"{args.head}^{{commit}}")
+        except subprocess.CalledProcessError:
+            sys.exit(f"Could not resolve --base/--head commits in {repo_path}.")
+    else:
+        base_oid = pr.get("baseRefOid")
+        head_oid = pr.get("headRefOid")
+        merge_oid = (pr.get("mergeCommit") or {}).get("oid")
+        if base_oid and head_oid and git_has_commit(repo_path, base_oid) and git_has_commit(repo_path, head_oid):
+            mb = subprocess.run(["git", "-C", str(repo_path), "merge-base", base_oid, head_oid],
+                                capture_output=True, text=True, check=False)
+            base_sha = mb.stdout.strip() if mb.returncode == 0 and mb.stdout.strip() else base_oid
+            head_sha = head_oid
+        elif merge_oid and git_has_commit(repo_path, merge_oid):
+            head_sha = merge_oid
+            parent = subprocess.run(["git", "-C", str(repo_path), "rev-parse", "--verify", f"{merge_oid}^1^{{commit}}"],
+                                    capture_output=True, text=True, check=False)
+            if parent.returncode != 0:
+                sys.exit(f"Cannot resolve base commit for {merge_oid}; pass --base explicitly.")
+            base_sha = parent.stdout.strip()
+        else:
+            sys.exit(f"PR commits are not in {repo_path}. Run `git fetch` there first, or pass --base and --head.")
+
+    title = (args.title or pr.get("title") or git(repo_path, "log", "-1", "--format=%s", head_sha)).strip()
+    if args.body_file:
+        body = Path(args.body_file).expanduser().read_text()
+    elif args.pr:
+        body = pr.get("body") or ""
+    else:
+        body = git(repo_path, "log", "-1", "--format=%b", head_sha)
+
+    repo_slug = re.sub(r"[^\w.-]+", "-", repo_path.name.lower()).strip("-") or "repo"
+    default_id = f"{repo_slug}-pr-{args.pr}" if args.pr else f"{repo_slug}-{head_sha[:8]}"
+    case_id = safe(args.id or default_id)
+    dest_root = Path(args.cases).expanduser() if args.cases else private_cases_dir()
+    case_dir = dest_root / case_id
+    if case_dir.exists():
+        if not args.force:
+            sys.exit(f"Case already exists: {case_dir} (pass --force to overwrite)")
+        shutil.rmtree(case_dir)
+    case_dir.mkdir(parents=True, exist_ok=True)
+
+    hidden_dir = case_dir / "hidden"
+    hidden_dir.mkdir()
+    extracted = []
+    diff_names = subprocess.run(["git", "-C", str(repo_path), "diff", "--name-status", "-M", base_sha, head_sha],
+                                capture_output=True, text=True, check=True).stdout
+    for line in diff_names.splitlines():
+        parts = line.split("\t")
+        if len(parts) < 2 or parts[0][:1] not in ("A", "M", "R", "C"):
+            continue
+        rel = parts[-1]
+        if TEST_PATH.search(rel):
+            data = subprocess.run(["git", "-C", str(repo_path), "show", f"{head_sha}:{rel}"],
+                                  capture_output=True, check=True).stdout
+            out_file = hidden_dir / rel
+            out_file.parent.mkdir(parents=True, exist_ok=True)
+            out_file.write_bytes(data)
+            extracted.append(rel)
+
+    ref_bytes = subprocess.run(["git", "-C", str(repo_path), "diff", "--binary", base_sha, head_sha],
+                               capture_output=True, check=True).stdout
+    (case_dir / "reference.diff").write_bytes(ref_bytes)
+    prompt_text = f"# {title}\n" + (f"\n{body.strip()}\n" if body.strip() else "")
+    (case_dir / "prompt.md").write_text(prompt_text)
+
+    top_files = set(git(repo_path, "ls-tree", "--name-only", base_sha).splitlines())
+    is_pytest = bool(top_files & {"pyproject.toml", "pytest.ini", "conftest.py", "setup.cfg"})
+    case_meta = {
+        "kind": "task",
+        "summary": title,
+        "source": str(repo_path),
+        "base": base_sha,
+        **({"pr": args.pr} if args.pr else {}),
+        "grade": args.grade or ("pytest -rA --continue-on-collection-errors" if is_pytest else "python3 -B -m unittest discover -v"),
+        "repro_cmd": "pytest -q {test}" if is_pytest else "python3 -B -m unittest -v {test}",
+        "checks": {"unit": "pytest -q" if is_pytest else "python3 -B -m unittest discover -q"},
+    }
+    (case_dir / "case.json").write_text(json.dumps(case_meta, indent=2) + "\n")
+    print(f"Proposed case: {case_dir}")
+    print(f"  source: {repo_path} ({base_sha[:12]}..{head_sha[:12]})")
+    print(f"  hidden tests extracted ({len(extracted)}): {', '.join(extracted) or 'none'}")
+    print("Next: review hidden/ by hand (keep bug tests from review; drop tests pinning one implementation).")
 
 
 def main():
@@ -800,10 +1571,16 @@ def main():
     sp.add_argument("--arm", action="append", type=lambda a: arm_label(a),
                     help="baseline or workflow[@ref] (repeatable; default baseline and workflow)")
     sp.add_argument("--case", action="append", help="only this case (repeatable)")
-    sp.add_argument("--cases", default=str(CASES), help="folder of cases, e.g. a private one outside the repo")
+    sp.add_argument("--cases", default=None, help="folder of cases (default: --private, $EVAL_CASES, or eval/cases)")
+    sp.add_argument("--private", action="store_true", help="use private cases in $EVAL_CASES or ~/.agent-eval/cases")
     sp.add_argument("--repeats", type=int, default=3)
     sp.add_argument("--minutes", type=int, default=60, help="wall-clock limit per trial")
     sp.add_argument("--max-turns", type=int, default=150)
+    sp.add_argument("--checkpoint", action="store_true", help="start both arms from each case's checkpoint/ commit")
+    sp.add_argument("--cache-dir", help="baseline cache directory (default: $EVAL_CACHE or ~/.agent-eval/cache on --live)")
+    sp.add_argument("--no-cache", action="store_true", help="disable reading and writing the baseline cache")
+    sp.add_argument("--max-cost-usd", type=float, help="stop starting new trials once Claude spend reaches this USD cap")
+    sp.add_argument("--max-codex-calls", type=int, help="stop starting new trials once Codex calls reach this cap")
     sp.add_argument("--quality-cmd", help="replace ruff: command printing JSON [{rule, path}]")
     sp.add_argument("--seed", type=int, default=0)
     sp.add_argument("--keep", action="store_true", help="keep each trial's isolated home folder")
@@ -811,14 +1588,29 @@ def main():
     sp = sub.add_parser("report")
     sp.add_argument("results")
     sp.set_defaults(func=report)
-    sp = sub.add_parser("judge", help="blind A/B review of two arms' diffs; pairs trials across result dirs")
+    sp = sub.add_parser("judge", help="grade each arm's diff with a fresh Claude judge and verified tests")
     common(sp)
-    sp.add_argument("--arms", nargs=2, default=["baseline", "workflow"], metavar="ARM",
-                    help="the two arms to compare (default: baseline workflow)")
+    sp.add_argument("--arm", action="append", type=lambda a: arm_label(a),
+                    help="only this arm (repeatable; default all finished arms)")
+    sp.add_argument("--case", action="append", help="only this case (repeatable)")
     sp.add_argument("results", nargs="+")
-    sp.add_argument("--cases", default=str(CASES))
+    sp.add_argument("--cases", default=None, help="folder of cases (default: run.json cases_dir, $EVAL_CASES, or eval/cases)")
+    sp.add_argument("--private", action="store_true", help="use private cases in $EVAL_CASES or ~/.agent-eval/cases")
     sp.add_argument("--minutes", type=int, default=30, help="wall-clock limit per judgement")
+    sp.add_argument("--seed", type=int, default=None, help="random seed for picking the spot-check sample")
     sp.set_defaults(func=judge)
+    sp = sub.add_parser("import-case", help="propose a private case from a PR or commit range")
+    sp.add_argument("--repo", required=True, help="local git repo path")
+    sp.add_argument("--pr", type=int, help="GitHub PR number")
+    sp.add_argument("--base", help="base commit or ref (required without --pr)")
+    sp.add_argument("--head", help="merged or PR head commit or ref (required without --pr)")
+    sp.add_argument("--id", help="case directory name (default <repo>-pr-<pr> or <repo>-<head>)")
+    sp.add_argument("--cases", default=None, help="destination cases folder (default: $EVAL_CASES or ~/.agent-eval/cases)")
+    sp.add_argument("--title", help="override ticket title")
+    sp.add_argument("--body-file", help="read ticket body from file")
+    sp.add_argument("--grade", help="override grade command in case.json")
+    sp.add_argument("--force", action="store_true", help="overwrite an existing case directory")
+    sp.set_defaults(func=import_case)
     args = p.parse_args()
     args.func(args)
 
