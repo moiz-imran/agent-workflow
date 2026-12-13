@@ -1208,10 +1208,11 @@ def verify_defect(claim, case, arm_repo, ref_repo, trial_dir):
         ref_rc, ref_out = run_repro(ref_copy, cmd, env)
         if ref_rc == "timeout":
             return False, {**info, "reason": "test timed out on reference", "arm_exit": arm_rc, "ref_exit": ref_rc}
-        if ref_rc != 0:
-            return False, {**info, "reason": "test failed on reference", "arm_exit": arm_rc, "ref_exit": ref_rc}
+        # Before the exit check: Python 3.12+ unittest exits 5 when no tests ran.
         if re.search(r"^Ran 0 tests\b", ref_out, re.MULTILINE):
             return False, {**info, "reason": "no tests ran on reference", "arm_exit": arm_rc, "ref_exit": ref_rc}
+        if ref_rc != 0:
+            return False, {**info, "reason": "test failed on reference", "arm_exit": arm_rc, "ref_exit": ref_rc}
         return True, {**info, "test_path": rel, "test_code": code, "arm_exit": arm_rc, "ref_exit": ref_rc}
 
 
