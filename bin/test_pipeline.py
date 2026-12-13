@@ -159,6 +159,39 @@ def main():
             except SystemExit as e:
                 assert "stale review completion" in str(e), e
             (folder / "demo-repo-round-3-expected.json").unlink()
+            # triage: a requirement finding can't be dropped without user approval
+            v2t = folder / "v2-triage-verdict.json"
+            v2t.write_text(json.dumps({"snapshot": tree, "review_type": "full", "status": "FINDINGS", "blocking": 2, "should_fix": 1,
+                                       "findings": [{"id": "F2", "severity": "Blocking", "file": "a.py:1", "summary": "no export",
+                                                     "requirement": True},
+                                                    {"id": "F3", "severity": "Should-fix", "file": "a.py:1", "summary": "edge"}],
+                                       "prior_findings": [{"id": "F1", "disposition": "open"}]}))
+            tri = folder / "triage.json"
+            tri.write_text(json.dumps([{"id": "F2", "action": "drop", "evidence": "spec.md:3", "reason": "out of scope"}]))
+            try:
+                P.record_review(ticket, repo, 2, v2t, folder, tri)
+                raise AssertionError("dropping a requirement finding needs approval")
+            except SystemExit as e:
+                assert "Approved by user" in str(e), e
+            tri.write_text(json.dumps([{"id": "F1", "action": "drop", "evidence": "a.py:1", "reason": "old finding"}]))
+            try:
+                P.record_review(ticket, repo, 2, v2t, folder, tri)
+                raise AssertionError("triage covers only this round's findings")
+            except SystemExit as e:
+                assert "of this round" in str(e), e
+            tri.write_text(json.dumps([{"id": "F2", "action": "drop", "evidence": "decisions.md:4", "reason": "Approved by user 2026-12-13"},
+                                       {"id": "F3", "action": "keep"}]))
+            assert P.record_review(ticket, repo, 2, v2t, folder, tri) == 0
+            led = (folder / "demo-repo-review-ledger.md").read_text()
+            assert "**F2 dropped**" in led and "- triage: F2 drop (blocking -> dropped)" in led and "Closed:" not in led, led
+            assert T.open_findings(led) == [("F1", "Blocking"), ("F3", "Should-fix")], T.open_findings(led)
+            assert [r[5:11] for r in T.outcome_rows(tmp_t) if r[3] == "2"] == [["1", "1", "2", "1", "0", "FINDINGS"]]
+            assert P.record_review(ticket, repo, 2, v2t, folder, tri) == 0  # identical retry
+            try:
+                P.record_review(ticket, repo, 2, v2t, folder)
+                raise AssertionError("a retry must carry the same triage")
+            except SystemExit as e:
+                assert "triage" in str(e), e
             (folder / "demo-repo-round-2.tree").unlink()
             if tmp_t.exists():
                 shutil.rmtree(tmp_t)
@@ -168,6 +201,21 @@ def main():
             (folder / "outcomes.csv").write_text(row(1, "FINDINGS"))
             code, ph, _, _, out = P.plan(ticket, folder, s, False)
             assert (code, ph) == (0, "repair") and "--to dispatch:b1" in out[0] and (folder / "briefs" / "repair-demo-repo-r1.md").exists(), out
+            assert f"stops at round {T.ROUND_CAP}" in (folder / "briefs" / "repair-demo-repo-r1.md").read_text()
+
+            # a small repair goes straight to the final full review; a big one, or one that touches an earlier repair's file, gets a delta
+            (folder / "demo-repo-round-2.tree").write_text(tree)
+            (folder / "demo-repo-round-2.diff").write_text("diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n-x = 1\n+x = 2\n")
+            lines = P.plan(ticket, folder, s, False)[4]
+            assert "Review type: full" in lines and "Final: yes" in lines and "Open findings to verify: F1 (Blocking)" in lines, lines
+            (folder / "demo-repo-round-2.diff").write_text("diff --git a/a.py b/a.py\n" + "+y\n" * 60)
+            lines = P.plan(ticket, folder, s, False)[4]
+            assert "Review type: delta" in lines and "Delta first: the repair changes 60 lines in 1 files." in lines, lines
+            (folder / "demo-repo-round-3.diff").write_text("diff --git a/a.py b/a.py\n+z\n")
+            assert P.needs_delta(folder, "demo-repo", 3) == "the repair changes a.py again"
+            assert P.needs_delta(folder, "demo-repo", 4) is None  # no repair diff saved: full review
+            for f in ("round-2.tree", "round-2.diff", "round-3.diff"):
+                (folder / f"demo-repo-{f}").unlink()
 
             # status makes the same decision but writes nothing; board hides shipped and stale tickets
             (folder / "briefs" / "repair-demo-repo-r1.md").unlink()
@@ -342,6 +390,20 @@ def main():
                 fh.write(f"2026-12-10,SLC-1,sliced-repo,4,{t3[:12]},0,0,0,0,0,CLEAN,,,,\n")
             assert P.plan("SLC-1", sf, ss, False)[:2] == (3, "accept"), P.plan("SLC-1", sf, ss, False)[:2]
 
+        # triage on a full review that leaves no required finding makes it CLEAN; on a delta, DELTA_PASS
+        v = {"review_type": "full", "status": "FINDINGS", "blocking": 0, "should_fix": 1,
+             "findings": [{"id": "F5", "severity": "Should-fix", "summary": "rare date"}]}
+        down = [{"id": "F5", "action": "downgrade", "severity": "Minor", "evidence": "a.py:9", "reason": "no real record"}]
+        assert P.apply_triage(v, down)[3] == "CLEAN"
+        assert P.apply_triage({**v, "review_type": "delta"}, down)[3] == "DELTA_PASS"
+        assert P.apply_triage({**v, "status": "NEEDS_DECISION"}, down)[3] == "NEEDS_DECISION"
+        assert P.apply_triage(v, [{"id": "F5", "action": "keep"}])[3] == "FINDINGS"
+        for bad in ([{"id": "F5", "action": "drop"}], [{**down[0], "severity": "Should-fix"}], [{"id": "F9", "action": "keep"}]):
+            try:
+                P.apply_triage(v, bad)
+                raise AssertionError(f"bad triage accepted: {bad}")
+            except SystemExit:
+                pass
     finally:
         if tmp_t.exists():
             shutil.rmtree(tmp_t)

@@ -300,6 +300,8 @@ def task_trial(case, arm, trial_dir, args):
     else:
         system = (EVAL / "arms" / "single.md").read_text()
         settings.write_text("{}")
+    # Agents plan better when they know the budget the harness enforces.
+    system += f"\n- Limits: {args.minutes} minutes of wall-clock time and {args.max_turns} turns. Commit and push before either runs out.\n"
     argv = [*agent_bin("claude", args), "-p", "--output-format", "stream-json", "--verbose",
             "--model", args.claude_model, "--effort", args.claude_effort, "--max-turns", str(args.max_turns),
             "--permission-mode", "dontAsk",

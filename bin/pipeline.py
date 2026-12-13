@@ -5,7 +5,7 @@
   python3 -I pipeline.py next --ticket T [--final]
   python3 -I pipeline.py set  --ticket T [--builder dispatch:<id> --repo PATH] [--slices s1,s2,…] [--task <id>]
   python3 -I pipeline.py advance-slice --ticket T --repo PATH
-  python3 -I pipeline.py record-review --ticket T --repo PATH --round N --verdict FILE
+  python3 -I pipeline.py record-review --ticket T --repo PATH --round N --verdict FILE [--triage FILE]
   python3 -I pipeline.py status [--ticket T]
 
 status prints JSON for the Ticket Board panel: every /tmp ticket's verdict, phase and review rounds.
@@ -16,6 +16,10 @@ decisions.md, ledgers, outcomes.csv, checks receipts, saved rounds), prints the 
 writes that phase's brief to /tmp/<ticket>/briefs/ and prints the host command to run. A phase
 that needs the orchestrator or the user (plan review, NEEDS_DECISION, a recurring finding) prints
 STOP and what to do instead. Exit 0 = a command to run, 2 = STOP, 3 = done (CLEAN everywhere).
+
+record-review --triage takes the orchestrator's decision on each required finding, as a JSON list:
+  [{"id": "F3", "action": "keep|downgrade|drop", "severity": "Should-fix|Minor|Nit", "evidence": "path:line", "reason": "..."}]
+The reviewer's verdict stays as written. The ledger, the status and outcomes.csv use the triaged severities.
 
 The agent, model, effort and optional host command templates come from roles.toml (plus roles.local.toml).
 
@@ -69,6 +73,10 @@ READ = {"builder": f"Read only these sections of {PLAYBOOK}: Roles, After implem
         "investigator": f"Read only these sections of {PLAYBOOK}: Roles, Scratch files. The rest is the orchestrator's.",
         "planner": f"Read only these sections of {PLAYBOOK}: Roles, Scratch files, Before coding. The rest is the orchestrator's."}
 ROUND_STATUS = {"CLEAN", "FINDINGS", "NEEDS_DECISION", "DELTA_PASS", "INCOMPLETE"}
+REQUIRED = ("blocking", "should-fix")
+LATE_ROUND = 4  # from this round on, a new finding in code no repair touched is required only when Blocking
+# A repair this big, or one that touches a file an earlier repair changed, gets a delta review first.
+DELTA_LINES, DELTA_FILES = 50, 3
 CLIENT_RULES = ("Read the client add-on (~/agent-workflow/clients/<origin owner>/review.md) and the standards and rubric "
                 "it names: the reviewer judges your code by them.")
 
@@ -113,6 +121,32 @@ def head(s, ticket, folder):
 
 def reading(lines, who):
     return [READ[who] if line == READ_ALL else line for line in lines]
+
+
+def diff_files(text):
+    return set(re.findall(r"^diff --git a/(\S+)", text, re.MULTILINE))
+
+
+def needs_delta(folder, name, rnd):
+    """Why the repair saved as round rnd needs a delta review before the full one, or None to go straight to full.
+
+    shortcut: size and file overlap only. A repair that narrows input or changes a parser can't be seen here,
+    and such a repair goes to the full review."""
+    diff = folder / f"{name}-round-{rnd}.diff"
+    if not diff.exists():
+        return None
+    text = diff.read_text(errors="ignore")
+    files = diff_files(text)
+    lines = sum(1 for line in text.splitlines()
+                if line[:1] in "+-" and not line.startswith(("+++", "---")))
+    if lines > DELTA_LINES or len(files) > DELTA_FILES:
+        return f"the repair changes {lines} lines in {len(files)} files"
+    earlier = set()
+    for k in range(2, rnd):
+        if (folder / f"{name}-round-{k}.diff").exists():
+            earlier |= diff_files((folder / f"{name}-round-{k}.diff").read_text(errors="ignore"))
+    again = sorted(files & earlier)
+    return f"the repair changes {', '.join(again)} again" if again else None
 
 
 def last_status(folder, repo):
@@ -305,6 +339,7 @@ def plan(ticket, folder, s, final, write=True):
         opened = T.open_findings(ledger.read_text()) if ledger.exists() else []
         lines = reading(hr, "builder") + [
             f"Repair round {n} of {name}: {', '.join(f for f, _ in opened) or 'see the ledger'}. Ledger: {ledger}",
+            f"Limit: the review stops at round {T.ROUND_CAP}. This is round {n}. Fix only the listed findings.",
             ("Fix each finding's whole kind of bug, not only the reported case. Search the change for the same pattern, "
              "input shape or edge. Fix every instance and add a test for each one. List them in the repair note, and add "
              f"each new failure mode to {folder}/{name}-failure-modes.md."),
@@ -315,9 +350,10 @@ def plan(ticket, folder, s, final, write=True):
     if problems:
         who = f" Message {b[r]} if it has stopped" if r in b else f" Run checks.py --base {eff_base} and round.py save --round {n + 1} --base {eff_base}"
         return 2, "not-ready", f"{name}'s builder hasn't finished: " + "; ".join(problems) + "." + who, None, []
-    final = final or st == "DELTA_PASS" or in_integration
-    review_type = "full" if (n == 0 or final or (cur_slice and st == "CLEAN")) else "delta"
     rnd = n + 1
+    delta_why = needs_delta(folder, name, rnd) if n and st == "FINDINGS" else None
+    final = final or st == "DELTA_PASS" or in_integration or (n > 0 and st == "FINDINGS" and not delta_why)
+    review_type = "full" if (n == 0 or final or (cur_slice and st == "CLEAN")) else "delta"
     notes = folder / f"{name}-integrity.md"
     ledger = folder / f"{name}-review-ledger.md"
     verdict_file = folder / f"{name}-round-{rnd}-verdict.json"
@@ -345,7 +381,12 @@ def plan(ticket, folder, s, final, write=True):
         f"Snapshot: {tree}",
         f"Diff: {diff_path}",
         f"Ledger: {ledger}",
-        *([f"Open findings to verify: {', '.join(f'{f} ({sv})' for f, sv in opened)}"] if review_type == "delta" and opened else []),
+        *([f"Delta first: {delta_why}."] if review_type == "delta" and delta_why else []),
+        *([f"Open findings to verify: {', '.join(f'{f} ({sv})' for f, sv in opened)}"] if opened else []),
+        *([("Ledger lines that start with `triage:` record findings the orchestrator dropped or downgraded. "
+           "Raise one of them again only with new evidence.")] if n else []),
+        *([(f"Round {rnd} of at most {T.ROUND_CAP}: a new finding in code no repair touched is required only when "
+           "Blocking. Report any other new finding there as Minor.")] if rnd >= LATE_ROUND else []),
         *([f"Integrity observations: {notes}. Each entry is a lead to judge, not a finding."] if notes.exists() else []),
         f"Role: independent read-only reviewer for round {rnd} ({review_type}) of {name}. " + scope_note
         + "Review only the Checkout under the review-loop skill rules and the client add-on rubric (~/agent-workflow/clients/<owner>/review.md). "
@@ -354,13 +395,16 @@ def plan(ticket, folder, s, final, write=True):
         '{"snapshot": "<40-char tree>", "scope": "' + scope + '", "review_type": "' + review_type + '", '
         '"status": "CLEAN|FINDINGS|NEEDS_DECISION|DELTA_PASS|INCOMPLETE", '
         '"blocking": 0, "should_fix": 0, "accepted": 0, "rejected": 0, "repair_regressions": 0, '
-        '"findings": [{"id": "F1", "severity": "Blocking|Should-fix|Minor|Nit", "file": "path:line", "summary": "..."}], '
+        '"findings": [{"id": "F1", "severity": "Blocking|Should-fix|Minor|Nit", "file": "path:line", "summary": "...", '
+        '"requirement": false}], '
         '"prior_findings": [{"id": "F0", "disposition": "resolved|withdrawn|open", "evidence": "path:line", "reason": "..."}], '
         '"summary": "..."}. '
+        "Set requirement to true on a finding that says a ticket requirement is missing or narrowed. "
         "Every previously open required finding must appear in prior_findings with evidence for resolved/withdrawn; omitted or unbacked findings block CLEAN/DELTA_PASS. "
         + ("A delta review cannot return CLEAN; use DELTA_PASS when all fixes hold with no regressions. "
            if review_type == "delta" else "Return CLEAN only when blocking == 0 and should_fix == 0. ")
-        + (f"On CLEAN, also write {folder}/review-guide.json for the human reviewer." if review_type == "full" and not cur_slice else "")]
+        + (f"Also write {folder}/review-guide.json for the human reviewer, whatever the status: the orchestrator's triage "
+           "can turn FINDINGS into CLEAN." if review_type == "full" and not cur_slice else "")]
 
 
 STALE_DAYS = 14  # status hides tickets untouched this long; their /tmp folders linger after shipping
@@ -430,6 +474,53 @@ def parse_verdict(path):
         raise ValueError(f"could not parse verdict JSON from {path}")
 
 
+def apply_triage(v, triage):
+    """The findings, counts, status and ledger notes after the orchestrator's triage of this round's findings.
+
+    The orchestrator may keep, downgrade or drop each required finding this round raised. Older findings
+    stay with the reviewers. Downgrade and drop need evidence and a reason. A requirement finding needs
+    "Approved by user" in the reason."""
+    findings = [dict(f) for f in v.get("findings") or []]
+    by_id = {str(f.get("id")): f for f in findings}
+    blocking, should_fix = int(v.get("blocking") or 0), int(v.get("should_fix") or 0)
+    notes, changed, seen = [], 0, set()
+    for t in triage:
+        fid, action = str(t.get("id") or ""), str(t.get("action") or "").lower()
+        if fid in seen:
+            sys.exit(f"record-review refused: triage lists {fid} twice")
+        seen.add(fid)
+        f = by_id.get(fid)
+        old = str(f.get("severity") or "") if f else ""
+        if old.lower() not in REQUIRED:
+            sys.exit(f"record-review refused: triage {fid} is not a Blocking or Should-fix finding of this round")
+        if action not in ("keep", "downgrade", "drop"):
+            sys.exit(f"record-review refused: triage action for {fid} must be keep, downgrade or drop")
+        if action == "keep":
+            continue
+        reason, evidence = str(t.get("reason") or "").strip(), str(t.get("evidence") or "").strip()
+        if not (reason and evidence):
+            sys.exit(f"record-review refused: triage {action} of {fid} needs 'evidence' (path:line) and 'reason'")
+        if f.get("requirement") and "approved by user" not in reason.lower():
+            sys.exit(f"record-review refused: {fid} says a requirement is missing or narrowed; "
+                     "dropping or downgrading it needs 'Approved by user <date>' in the reason")
+        new = "dropped" if action == "drop" else str(t.get("severity") or "")
+        if action == "downgrade" and (new.lower() not in ("should-fix", "minor", "nit")
+                                      or new.lower() == old.lower()):
+            sys.exit(f"record-review refused: downgrade of {fid} needs a lower severity than {old}")
+        notes.append(f"- triage: {fid} {action} ({old.lower()} -> {new.lower()}): {reason} ({evidence})")
+        changed += 1
+        f["severity"] = new
+        blocking -= old.lower() == "blocking"
+        should_fix += (new.lower() == "should-fix") - (old.lower() == "should-fix")
+    status = str(v.get("status") or "")
+    left = [f for f in findings if str(f.get("severity", "")).lower() in REQUIRED]
+    still_open = [p for p in v.get("prior_findings") or []
+                  if isinstance(p, dict) and str(p.get("disposition") or "").lower() == "open"]
+    if changed and status == "FINDINGS" and not left and not still_open and blocking <= 0 and should_fix <= 0:
+        status = "CLEAN" if v.get("review_type") == "full" else "DELTA_PASS"
+    return findings, max(blocking, 0), max(should_fix, 0), status, notes, changed
+
+
 def _reconcile_prior(v, prev_open):
     """Validate explicit dispositions for previously open required findings.
 
@@ -492,7 +583,7 @@ def _check_expected(folder, name, round_num, v, rtype, tree, canonical_exists):
     return exp.get("scope")
 
 
-def record_review(ticket, repo, round_num, verdict_path, folder=None):
+def record_review(ticket, repo, round_num, verdict_path, folder=None, triage_path=None):
     """Deterministically validate a reviewer verdict, update the ledger, record outcomes, and mint scoped CLEAN receipt.
 
     Idempotent on identical retries; refuses conflicting verdicts and stale completions; serialized with flock."""
@@ -503,10 +594,10 @@ def record_review(ticket, repo, round_num, verdict_path, folder=None):
     lock_path = folder / f".{name}-record.lock"
     with open(lock_path, "w") as lock_fh:
         fcntl.flock(lock_fh, fcntl.LOCK_EX)
-        return _record_review_locked(ticket, repo, name, round_num, verdict_path, folder)
+        return _record_review_locked(ticket, repo, name, round_num, verdict_path, folder, triage_path)
 
 
-def _record_review_locked(ticket, repo, name, round_num, verdict_path, folder):
+def _record_review_locked(ticket, repo, name, round_num, verdict_path, folder, triage_path=None):
     _, tree, saved, problems = T.code_state(folder, repo)
     if problems:
         sys.exit("record-review refused: " + "; ".join(problems))
@@ -540,6 +631,17 @@ def _record_review_locked(ticket, repo, name, round_num, verdict_path, folder):
         if prev_norm != v_norm:
             sys.exit(f"record-review refused: conflicting verdict already recorded at {canonical}")
 
+    # The orchestrator's triage is kept beside the verdict and is just as immutable
+    triage = json.loads(Path(triage_path).read_text()) if triage_path else []
+    if not isinstance(triage, list):
+        sys.exit("record-review refused: triage must be a JSON list")
+    triage_file = folder / f"{name}-round-{round_num}-triage.json"
+    t_norm = json.dumps(triage, sort_keys=True, indent=2) + "\n"
+    if triage_file.exists() and triage_file.read_text() != t_norm:
+        sys.exit(f"record-review refused: conflicting triage already recorded at {triage_file}")
+    if canonical_exists and triage and not triage_file.exists():
+        sys.exit(f"record-review refused: round {round_num} was recorded without triage")
+
     # Validate against dispatched expected identity (prevents slice-as-integration replay and stale completions)
     exp_scope = _check_expected(folder, name, round_num, v, rtype, tree, canonical_exists)
 
@@ -548,32 +650,42 @@ def _record_review_locked(ticket, repo, name, round_num, verdict_path, folder):
     existing_rows = [r for r in T.outcome_rows(outcomes_dir) if r[2] == name and r[3] == str(round_num)]
     if existing_rows:
         er = existing_rows[-1]
-        if er[10] != st or not (tree.startswith(er[4]) or er[4].startswith(tree[:12])):
+        if not (tree.startswith(er[4]) or er[4].startswith(tree[:12])):
             sys.exit(f"record-review refused: conflicting outcome already recorded for {name} round {round_num}")
 
     # Reconcile previously open findings BEFORE appending this round (prevents CLEAN marker from hiding them)
     ledger = folder / f"{name}-review-ledger.md"
     ledger_text = ledger.read_text() if ledger.exists() else ""
     already_in_ledger = bool(re.search(rf"^## Round {round_num}\b", ledger_text, re.MULTILINE))
-    prev_open = [] if already_in_ledger else (T.open_findings(ledger_text) if ledger_text else [])
-    closed_ids = _reconcile_prior(v, prev_open)
+    # On a retry, read the open findings as they stood before this round, so the same triage validates again
+    m = re.search(rf"^## Round {round_num}\b", ledger_text, re.MULTILINE)
+    prev_open = T.open_findings(ledger_text[:m.start() if m else len(ledger_text)]) if ledger_text else []
+    raw_status = st
+    findings, blocking, should_fix, st, notes, dropped = apply_triage(v, triage)
+    closed_ids = _reconcile_prior({**v, "status": st}, prev_open)
 
     # Persist canonical structured verdict atomically
+    if existing_rows and existing_rows[-1][10] != st:
+        sys.exit(f"record-review refused: conflicting outcome already recorded for {name} round {round_num}")
     if not canonical_exists or Path(verdict_path).resolve() != canonical.resolve():
         tmp = canonical.with_suffix(".tmp")
         tmp.write_text(v_norm)
         tmp.replace(canonical)
+    if triage and not triage_file.exists():
+        triage_file.write_text(t_norm)
 
     # Append structured round to Markdown ledger (only if not already present on idempotent retry)
     if not already_in_ledger:
         ts = time.strftime("%Y-%m-%d %H:%M")
-        lines = [f"\n## Round {round_num}, {ts}: {rtype}", f"Snapshot: {tree}", f"Status: {st}"]
+        lines = [f"\n## Round {round_num}, {ts}: {rtype}", f"Snapshot: {tree}",
+                 f"Status: {st}" + (f" (reviewer said {raw_status})" if st != raw_status else "")]
         if v.get("summary"):
             lines.append(f"Summary: {v['summary']}")
         for f in findings:
             fid, sev = f.get("id", "F?"), f.get("severity", "Minor")
             loc = f" ({f['file']})" if f.get("file") else ""
             lines.append(f"- **{fid} {sev}**{loc} {f.get('summary', '')}")
+        lines += notes
         if closed_ids:
             lines.append("Closed: " + ", ".join(closed_ids))
         with open(ledger, "a") as fh:
@@ -584,7 +696,8 @@ def _record_review_locked(ticket, repo, name, round_num, verdict_path, folder):
         cmd = [sys.executable, "-I", str(HERE / "outcomes.py"), "add", "--ticket", ticket, "--repo", repo,
                "--round", str(round_num), "--snapshot", tree[:12], "--status", st,
                "--blocking", str(blocking), "--should-fix", str(should_fix),
-               "--accepted", str(int(v.get("accepted") or 0)), "--rejected", str(int(v.get("rejected") or 0)),
+               "--accepted", str(blocking + should_fix if triage_path else int(v.get("accepted") or 0)),
+               "--rejected", str(dropped if triage_path else int(v.get("rejected") or 0)),
                "--regressions", str(int(v.get("repair_regressions") or 0))]
         p = subprocess.run(cmd, cwd=repo, check=False, capture_output=True, text=True)
         if p.returncode:
@@ -628,6 +741,7 @@ def main():
     ap.add_argument("--slices", help="with set: comma-separated ordered slice names for a repo (e.g. schema,api,ui)")
     ap.add_argument("--round", type=int, help="with record-review: review round number")
     ap.add_argument("--verdict", help="with record-review: path to reviewer verdict JSON")
+    ap.add_argument("--triage", help="with record-review: the orchestrator's triage JSON (see the module docstring)")
     ap.add_argument("--task", help="with set: the host task id of the phase just started, for the next one's --deps")
     a = ap.parse_args()
     if a.cmd == "status":
@@ -646,7 +760,7 @@ def main():
     if a.cmd == "record-review":
         if not (a.repo and a.round and a.verdict):
             ap.error("record-review needs --repo, --round and --verdict")
-        return record_review(a.ticket, a.repo[0], a.round, a.verdict, folder)
+        return record_review(a.ticket, a.repo[0], a.round, a.verdict, folder, a.triage)
     if a.cmd == "init":
         if not (a.base and a.repo):
             ap.error("init needs --base and --repo")

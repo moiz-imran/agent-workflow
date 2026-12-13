@@ -29,6 +29,10 @@ You are a fresh, independent reviewer. You get the snapshot, the spec, the curre
 - **Should-fix**: a meaningful regression risk, missing test for changed behaviour, accessibility failure, or a maintainability problem the next change will trip over.
 - **Optional**: preference, naming, an Advisory standard, or a nit.
 
+Every Blocking and Should-fix finding needs a trigger from real data, a published contract or a normal run. A write that can overwrite another writer's change on a normal concurrent path (no compare-and-set or version check) is not a narrow race. It meets the bar. **Edge inputs:** a finding about an unusual input value needs a cited real record, log line, fixture or contract that shows the value occurs. Unusual values include a boundary size, an old or extreme date, a rare time zone and every retry failing. Without that citation, report the finding as Optional or as a question. These examples do not qualify on their own: a document 37 bytes under the 16 MiB BSON limit, a date before 1900 or in year 0001, and all three compare-and-swap attempts conflicting.
+
+From round 4 on, a new finding in code that no repair touched is required only when it is Blocking. Report any other new finding there as Optional.
+
 ## Each finding
 
 - Severity and a one-line claim.
