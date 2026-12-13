@@ -1,23 +1,24 @@
 #!/usr/bin/env python3
-"""Evaluate the agent workflow on small fictional repos.
+"""Evaluate the agent workflow against one agent with a self-review, on the same tickets.
 
   preflight [--live]                 check tools and (with --live) isolated auth, without spending usage
-  run --suite review|task|all        run trials; fake agents unless --live
+  run [--arm A ...]                  run trials; fake agents unless --live
   report <results-dir>               summarise results.jsonl as Markdown
-  judge <results-dir> [...]          blind A/B review of each task's single and workflow diffs
+  judge <results-dir> [...]          blind A/B review of each case's diffs from two arms
 
-Suites:
-  review  A fresh Reader reviews a change with seeded bugs. Scores recall and false alarms.
-  task    The same task done by one agent alone (single) and by the Builder + Reader workflow
-          (workflow). Scores hidden tests, time, tokens, new lint issues and, for the workflow,
-          whether the rules were kept.
+Arms:
+  baseline        one Claude agent; after it implements, one more prompt asks it to review its own diff
+  workflow@REF    this repo's workflow at git ref REF (default HEAD), installed into the trial HOME
+                  the way README.md's setup steps say. REF "." is this checkout with its uncommitted
+                  edits. Workers start through eval/worker.py.
 
-Every trial runs in its own folder with its own HOME, Claude config and Codex home, a local bare
-`origin`, and only the arm's instructions. See eval/README.md.
+Workflow vs no workflow is `--arm baseline --arm workflow`. An A/B test of a workflow change is
+`--arm workflow@main --arm workflow@my-branch`.
+
+Every trial runs in its own folder with its own HOME, Claude config and Codex home, and a local bare
+origin. See eval/README.md and eval/REDESIGN.md.
 """
 import argparse
-import importlib.util
-import itertools
 import json
 import os
 import random
@@ -34,17 +35,34 @@ from pathlib import Path
 EVAL = Path(__file__).resolve().parent
 ROOT = EVAL.parent
 CASES = EVAL / "cases"
-GATE = EVAL / "v1" / "bin" / "review-gate.py"  # the eval measures the first, two-agent version
-SCHEMA = EVAL / "findings.schema.json"
 sys.path.insert(0, str(EVAL))
-import reader  # shared Codex flags and usage parsing
+import worker  # shared agent flags and log parsing
 
 # Anything that could switch billing to an API key or leak a credential into a trial.
 SECRET = re.compile(r"API_KEY|TOKEN|SECRET|PASSWORD|^ANTHROPIC_|^OPENAI_|^AWS_|^GH_|^GITHUB_|^CLAUDE_|^CODEX_", re.IGNORECASE)
 PASS_THROUGH = {"CLAUDE_CODE_OAUTH_TOKEN"}
-ARMS = ("single", "review-only", "workflow")  # review-only: Builder + review loop, no map or decisions log
+SCRATCH = Path("/tmp")  # the workflow's scripts keep ticket folders and receipts here
 TEST_LINE = re.compile(r"^(test\w*) \(([\w.]+)\)(?:\n.*?)? \.\.\. (ok|FAIL|ERROR|skipped.*|expected failure|unexpected success)$",
                        re.MULTILINE)
+
+
+def parse_arm(arm):
+    """'baseline' -> ('baseline', None); 'workflow' -> ('workflow', 'HEAD'); 'workflow@x' -> ('workflow', 'x')."""
+    kind, _, ref = arm.partition("@")
+    if kind == "baseline" and not ref:
+        return kind, None
+    if kind == "workflow":
+        return kind, ref or "HEAD"
+    raise argparse.ArgumentTypeError(f"unknown arm {arm!r}: use baseline or workflow[@ref]")
+
+
+def arm_label(arm):
+    kind, ref = parse_arm(arm)
+    return kind if not ref else f"{kind}@{ref}"
+
+
+def safe(label):
+    return re.sub(r"[^\w.@-]", "_", label)
 
 
 # ---------- staging ----------
@@ -54,20 +72,20 @@ def git(cwd, *args, env=None, check=True):
                           check=check).stdout.strip()
 
 
-def load_cases(suite, only=None, root=CASES):
+def load_cases(only=None, root=CASES):
     cases = []
     for d in sorted(Path(root).iterdir()):
         if (d / "case.json").exists():
             c = json.loads((d / "case.json").read_text())
-            if suite in ("all", c["kind"]) and (not only or d.name in only):
+            if c.get("kind", "task") == "task" and (not only or d.name in only):
                 cases.append({**c, "id": d.name, "dir": d})
     return cases
 
 
 def stage(case, trial_dir):
-    """Base commit (tagged `base`), the change under review on top for review cases, and a bare origin."""
+    """Base commit (tagged `base`) and a bare origin named after the case."""
     repo = trial_dir / "repo"
-    src = case.get("git")  # {"mirror", "base", "head"}: a real repo's snapshots, without its history
+    src = case.get("git")  # {"mirror", "base"}: a real repo's snapshot, without its history
     if src:
         repo.mkdir(parents=True)
         export(src["mirror"], src["base"], repo)
@@ -88,29 +106,18 @@ def stage(case, trial_dir):
     git(repo, "add", "-A")
     git(repo, "commit", "-qm", "base", env=env)
     git(repo, "tag", "base")
-    if src and src.get("head"):
-        for child in repo.iterdir():
-            if child.name != ".git":
-                shutil.rmtree(child) if child.is_dir() and not child.is_symlink() else child.unlink()
-        export(src["mirror"], src["head"], repo)
-        git(repo, "add", "-A")
-        git(repo, "commit", "-qm", case.get("change_message", "change under review"), env=env)
-    elif (case["dir"] / "change").exists():
-        shutil.copytree(case["dir"] / "change", repo, dirs_exist_ok=True)
-        for rel in case.get("delete", []):
-            (repo / rel).unlink()
-        git(repo, "add", "-A")
-        git(repo, "commit", "-qm", case.get("change_message", "change under review"), env=env)
     if case.get("setup"):  # e.g. a per-trial virtualenv; runs without credentials
         r = subprocess.run(case["setup"], check=False, shell=True, cwd=trial_dir, capture_output=True, text=True,
                            env={**clean_env(trial_dir / "setup-home"), "EVAL_TRIAL": str(trial_dir)})
         if r.returncode:
             raise RuntimeError(f"setup failed for {case['id']}: {r.stderr[-500:]}")
-    origin = trial_dir / "origin.git"
+    # The workflow names a repo after its origin, so checks.toml and the ledgers use the case id.
+    origin = trial_dir / f"{case['id']}.git"
     subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(origin)], check=True)
     git(repo, "remote", "add", "origin", str(origin))
     git(repo, "push", "-q", "origin", "main")
-    return repo
+    git(repo, "fetch", "-q", "origin")  # origin/main, which the gate and round.py read
+    return repo, origin
 
 
 def export(mirror, sha, dest):
@@ -119,7 +126,55 @@ def export(mirror, sha, dest):
     subprocess.run(["tar", "-x", "-C", str(dest)], input=archive, check=True)
 
 
-def child_env(trial_dir, args, ticket):
+def toml_value(v):
+    return json.dumps(v)  # a JSON string or number is a valid TOML basic value
+
+
+def resolve(ref):
+    """The commit for a workflow ref. "." is this checkout's files, uncommitted edits included."""
+    if ref == ".":
+        # shortcut: `git stash create` leaves out untracked files; `git add` a new file before you test it.
+        return git(ROOT, "stash", "create") or git(ROOT, "rev-parse", "HEAD")
+    return git(ROOT, "rev-parse", "--verify", f"{ref}^{{commit}}")
+
+
+def install(ref, home, trial_dir, case, args):
+    """This repo's workflow at `ref`, installed into the trial HOME by the README's setup steps.
+
+    The eval folder and client add-ons stay out, so an agent can't read hidden tests or client rules.
+    """
+    sha = resolve(ref)
+    aw = home / "agent-workflow"
+    aw.mkdir(parents=True)
+    archive = subprocess.run(["git", "-C", str(ROOT), "archive", sha, "--", ".", ":(exclude)eval", ":(exclude)clients"],
+                             capture_output=True, check=True).stdout
+    subprocess.run(["tar", "-x", "-C", str(aw)], input=archive, check=True)
+    claude, codex = home / ".claude", home / ".codex"
+    shutil.copy(aw / "templates" / "CLAUDE.md", claude / "CLAUDE.md")
+    shutil.copy(aw / "templates" / "AGENTS.md", codex / "AGENTS.md")
+    shutil.copy(aw / "templates" / "settings.json", claude / "settings.json")
+    if (aw / "templates" / "codex-hooks.json").exists():
+        shutil.copy(aw / "templates" / "codex-hooks.json", codex / "hooks.json")
+    for d in (claude / "skills", codex / "skills"):
+        shutil.copytree(aw / "skills", d, dirs_exist_ok=True)
+    launcher = trial_dir / "bin" / "worker.py"  # a copy, so the agent never learns where the eval folder is
+    start = f"python3 {launcher} start " + '{agent} --worktree {where} --task-title "{title}"{dep} --spec-file {brief}'
+    send = f"python3 {launcher} send " + '--to {builder} --subject "{subject}" --body-file {brief}'
+    roles = ["[host]", f"start = {toml_value(start)}", f"send = {toml_value(send)}"]
+    for section, model, effort in (("orchestrator", args.claude_model, args.claude_effort),
+                                   ("builder", args.claude_model, args.claude_effort),
+                                   ("planner", args.codex_model, args.codex_effort),
+                                   ("investigator", args.codex_model, args.codex_effort),
+                                   ("reviewer", args.codex_model, args.codex_effort)):
+        roles += [f"[{section}]", *([f"model = {toml_value(model)}"] if model else []), f"effort = {toml_value(effort)}"]
+    (aw / "bin" / "roles.local.toml").write_text("\n".join(roles) + "\n")
+    checks = case.get("checks") or {}
+    (aw / "bin" / "checks.local.toml").write_text(
+        "\n".join([f"[{case['id']}]", *(f"{k} = {toml_value(v)}" for k, v in checks.items())]) + "\n")
+    return sha
+
+
+def child_env(trial_dir, args):
     """Isolated environment: own HOME and configs, no API keys, harness settings for the trial."""
     env = {k: v for k, v in os.environ.items() if k in PASS_THROUGH or not SECRET.search(k)}
     home = trial_dir / "home"
@@ -129,18 +184,15 @@ def child_env(trial_dir, args, ticket):
         auth = Path.home() / ".codex" / "auth.json"
         shutil.copy(auth, home / ".codex" / "auth.json")
         os.chmod(home / ".codex" / "auth.json", 0o600)
-    for d in ("logs", "scratch", "state"):
-        (trial_dir / d).mkdir(exist_ok=True)
+    (trial_dir / "logs").mkdir(exist_ok=True)
+    (trial_dir / "bin").mkdir(exist_ok=True)
+    shutil.copy(EVAL / "worker.py", trial_dir / "bin" / "worker.py")
     env.update({
         "HOME": str(home), "CLAUDE_CONFIG_DIR": str(home / ".claude"), "CODEX_HOME": str(home / ".codex"),
-        "AGENT_WORKFLOW_HOME": str(trial_dir / "state"), "AGENT_WORKFLOW_SCRATCH": str(trial_dir / "scratch"),
-        "EVAL_RUN": str(trial_dir), "EVAL_TICKET": ticket,
-        "EVAL_MAX_READER_CALLS": str(args.max_reader_calls), "EVAL_READER_EFFORT": args.codex_effort,
-        "EVAL_CODEX_BIN": json.dumps(agent_bin("codex", args)),
+        "EVAL_RUN": str(trial_dir), "EVAL_MAX_WORKER_CALLS": str(args.max_worker_calls),
+        "EVAL_CLAUDE_BIN": json.dumps(agent_bin("claude", args)), "EVAL_CODEX_BIN": json.dumps(agent_bin("codex", args)),
         "GIT_CONFIG_NOSYSTEM": "1", "PYTHONDONTWRITEBYTECODE": "1",
     })
-    if args.codex_model:
-        env["EVAL_READER_MODEL"] = args.codex_model
     if not args.live:
         env["EVAL_FAKE_CASE"] = str(trial_dir / "case")
     return env
@@ -195,147 +247,150 @@ def clean_env(home):
     return {**env, "HOME": str(home), "PYTHONDONTWRITEBYTECODE": "1", "GIT_CONFIG_NOSYSTEM": "1"}
 
 
-# ---------- review suite ----------
+# ---------- trials ----------
 
-def review_trial(case, trial_dir, args):
-    repo = stage(case, trial_dir)
-    env = child_env(trial_dir, args, case["id"])
-    rubric = (EVAL / "v1" / "skills" / "review-rubric" / "SKILL.md").read_text()
-    brief = f"Follow this skill.\n\n{rubric}\n\n---\n\n{(EVAL / 'arms' / 'review.md').read_text()}"
-    if case.get("title"):  # the PR title only: descriptions written at merge time can describe the fixes
-        brief += f"\nThe change's title: {case['title']}\n"
-    result = trial_dir / "logs" / "findings.json"
-    argv = reader.codex_argv(repo, "read-only", result, SCHEMA, env)
-    status, seconds = run_proc(argv, repo, env, brief, args.minutes * 60,
-                               trial_dir / "logs" / "codex.jsonl", trial_dir / "logs" / "codex.err")
-    if hit_usage_limit(trial_dir / "logs" / "codex.jsonl"):
-        return {"seconds": seconds, "status": "usage limit"}
-    row = {"seconds": seconds, "status": status,
-           "codex_usage": reader.usage_from_jsonl((trial_dir / "logs" / "codex.jsonl").read_text())}
-    try:
-        findings = valid_findings(json.loads(result.read_text()))
-    except (OSError, ValueError) as e:
-        return {**row, "status": "invalid output" if status == "ok" else status, "error": str(e)[:200]}
-    gold = json.loads((case["dir"] / "gold.json").read_text())
-    adjudicated = json.loads((trial_dir / "adjudications.json").read_text()) \
-        if (trial_dir / "adjudications.json").exists() else {}
-    return {**row, **score_review(findings["findings"], gold, args.window, adjudicated),
-            "not_covered": findings["not_covered"]}
+def system_prompt(name, args, **fill):
+    text = (EVAL / "arms" / name).read_text()
+    for k, v in fill.items():
+        text = text.replace(f"__{k}__", v)
+    # Agents plan better when they know the budget the harness enforces.
+    return text + f"\n- Limits: {args.minutes} minutes of wall-clock time and {args.max_turns} turns. Commit and push before either runs out.\n"
 
 
-def valid_findings(data):
-    """Check the shape --output-schema promised. Raises ValueError when it's wrong."""
-    if not isinstance(data, dict) or not isinstance(data.get("findings"), list):
-        raise ValueError("no findings list")  # noqa: TRY004 - callers catch ValueError for any bad agent output
-    for key in ("covered", "not_covered"):
-        if not (isinstance(data.get(key), list) and all(isinstance(x, str) for x in data[key])):
-            raise ValueError(f"{key} must be a list of paths")
-    for f in data["findings"]:
-        if not (isinstance(f, dict) and all(isinstance(f.get(k), str) and f[k] for k in ("path", "title", "evidence"))
-                and all(isinstance(f.get(k), int) and not isinstance(f[k], bool) and f[k] > 0 for k in ("start_line", "end_line"))
-                and f["start_line"] <= f["end_line"] and f.get("severity") in ("Blocking", "Should-fix", "Optional")):
-            raise ValueError(f"bad finding: {json.dumps(f)[:120]}")
-    return data
+def orchestrator_argv(args, system, resume=None, env=None):
+    return [*worker.claude_argv(args.claude_model, args.claude_effort, resume, env), "--max-turns", str(args.max_turns),
+            "--append-system-prompt", system]
 
-
-def score_review(findings, gold, window=3, adjudicated=None):
-    """One-to-one match of findings to seeded bugs by path and line window.
-
-    Unmatched findings are 'unadjudicated' unless adjudications.json ({finding index: "real"|"false"})
-    says otherwise. Duplicates (a second finding on an already-caught bug) are counted on their own.
-    """
-    adjudicated = adjudicated or {}
-    caught, dupes, unmatched = {}, 0, []
-    for i, f in enumerate(findings):
-        path = os.path.normpath(f["path"]).lstrip("./")
-        # A bug can live in several places ("also": [{path, start_line, end_line}]); any of them counts.
-        hits = [g for g in gold if any(s["path"] == path and f["start_line"] <= s["end_line"] + window
-                                       and f["end_line"] >= s["start_line"] - window
-                                       for s in [g, *g.get("also", [])])]
-        free = [g for g in hits if g["id"] not in caught]
-        if free:
-            caught[free[0]["id"]] = f["severity"]
-        elif hits:
-            dupes += 1
-        else:
-            unmatched.append(i)
-    verdict = {i: adjudicated.get(str(i), "unadjudicated") for i in unmatched}
-    required = [g for g in gold if g["severity"] in ("Blocking", "Should-fix")]
-    return {
-        "seeded": len(gold), "caught": len(caught),
-        "caught_required": sum(g["id"] in caught for g in required), "seeded_required": len(required),
-        "missed": [g["id"] for g in gold if g["id"] not in caught],
-        "duplicates": dupes,
-        "false_alarms": sum(v == "false" for v in verdict.values()),
-        "novel_real": sum(v == "real" for v in verdict.values()),
-        "unadjudicated": sum(v == "unadjudicated" for v in verdict.values()),
-        "unmatched_by_severity": {s: sum(findings[i]["severity"] == s for i in unmatched)
-                                  for s in ("Blocking", "Should-fix", "Optional")},
-    }
-
-
-# ---------- task suite ----------
 
 def task_trial(case, arm, trial_dir, args):
-    repo = stage(case, trial_dir)
-    env = child_env(trial_dir, args, case["id"])
+    repo, origin = stage(case, trial_dir)
+    try:
+        return trial(case, arm, trial_dir, args, repo, origin)
+    finally:
+        forget_receipts(origin)
+        # checks.py caches base results by repo name and base commit, and each trial has its own base.
+        (SCRATCH / "agent-checks-cache" / case["id"] / f"{git(repo, 'rev-parse', 'base')}.json").unlink(missing_ok=True)
+
+
+def forget_receipts(origin):
+    """Delete the review receipts this trial minted, so trials don't fill /tmp/agent-review-receipts."""
+    for f in (SCRATCH / "agent-review-receipts").glob("*"):
+        try:
+            if json.loads(f.read_text()).get("repo") == str(origin):
+                f.unlink()
+        except (OSError, ValueError):
+            pass
+
+
+def trial(case, arm, trial_dir, args, repo, origin):
+    kind, ref = parse_arm(arm)
+    env = child_env(trial_dir, args)
     if case.get("path"):  # tools the case needs, such as its virtualenv's python3
         env["PATH"] = os.pathsep.join([*(str(trial_dir / d) for d in case["path"]), env["PATH"]])
-    settings = trial_dir / "settings.json"
-    if arm in ("workflow", "review-only"):  # review-only: the same wiring, but only the review part of the workflow
-        role = EVAL / "v1" / "templates" / "CLAUDE.md" if arm == "workflow" else EVAL / "arms" / "review-only.md"
-        no_human = ("No human is available during this run: record each decision you'd normally ask about in "
-                    "decisions.md with your reasoning, and continue." if arm == "workflow" else
-                    "No human is available during this run: make each judgement call yourself and continue.")
-        system = (EVAL / "arms" / "workflow.md").read_text() \
-            .replace("__CLAUDE_MD__", role.read_text()).replace("__NO_HUMAN__", no_human) \
-            .replace("__READER__", str(EVAL / "reader.py")).replace("__GATE__", str(GATE)) \
-            .replace("__TICKET__", case["id"]).replace("__SCRATCH__", env["AGENT_WORKFLOW_SCRATCH"])
-        if arm == "workflow" and args.require_map:  # ablation: no skipping investigation as "small"
-            system += ("\n- This task is not small. Before writing code, have a read-only Reader investigate and "
-                       "return map.md, and record a decision in decisions.md for each NEEDS_BUILDER item.\n")
-        settings.write_text(json.dumps({"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [
-            {"type": "command", "command": f'python3 -I "{GATE}"', "timeout": 60}]}]}}))
-        git(repo, "config", "review-gate.enabled", "true")
+    logs, prompt = trial_dir / "logs", (case["dir"] / "prompt.md").read_text()
+    deadline = time.time() + args.minutes * 60
+    row = {}
+    if kind == "workflow":
+        # The workflow's scripts keep ticket folders in /tmp/<ticket>, so each trial gets its own ticket id.
+        ticket = f"EVAL-{time.time_ns() // 1000 % 10**12}"
+        row.update(ref=ref, sha=install(ref, Path(env["HOME"]), trial_dir, case, args), ticket=ticket)
+        # The marker keeps archive(), the Ticket Board and stats.py in your own sessions away from this folder.
+        # It is in place before the folder gets its ticket name, so no sweep sees the folder unmarked.
+        folder = Path(tempfile.mkdtemp(dir=SCRATCH))
+        (folder / ".eval-trial").write_text("eval/run.py trial: not a real ticket\n")
+        folder.rename(SCRATCH / ticket)
+        system = system_prompt("workflow.md", args, TICKET=ticket)
+        status, seconds = run_proc(orchestrator_argv(args, system, env=env), repo, env, f"{ticket}: {prompt}",
+                                   args.minutes * 60, logs / "claude.jsonl", logs / "claude.err")
+        results = [claude_result((logs / "claude.jsonl").read_text())]
     else:
-        system = (EVAL / "arms" / "single.md").read_text()
-        settings.write_text("{}")
-    # Agents plan better when they know the budget the harness enforces.
-    system += f"\n- Limits: {args.minutes} minutes of wall-clock time and {args.max_turns} turns. Commit and push before either runs out.\n"
-    argv = [*agent_bin("claude", args), "-p", "--output-format", "stream-json", "--verbose",
-            "--model", args.claude_model, "--effort", args.claude_effort, "--max-turns", str(args.max_turns),
-            "--permission-mode", "dontAsk",
-            "--allowedTools", "Read", "Edit", "Write", "Glob", "Grep", "Bash(python3:*)", "Bash(git:*)",
-            "--settings", str(settings), "--setting-sources", "project",
-            "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
-            "--append-system-prompt", system]
-    prompt = (case["dir"] / "prompt.md").read_text()
-    status, seconds = run_proc(argv, repo, env, prompt, args.minutes * 60,
-                               trial_dir / "logs" / "claude.jsonl", trial_dir / "logs" / "claude.err")
-    sweep_readers(trial_dir)
-    result = claude_result((trial_dir / "logs" / "claude.jsonl").read_text())
+        system = system_prompt("baseline.md", args)
+        status, seconds = run_proc(orchestrator_argv(args, system, env=env), repo, env, prompt,
+                                   args.minutes * 60, logs / "claude.jsonl", logs / "claude.err")
+        results = [claude_result((logs / "claude.jsonl").read_text())]
+        session = worker.claude_final((logs / "claude.jsonl").read_text())[0]
+        if status == "ok" and session and time.time() < deadline:
+            status, more = run_proc(orchestrator_argv(args, system, session, env), repo, env,
+                                    (EVAL / "arms" / "self-review.md").read_text(), max(1, deadline - time.time()),
+                                    logs / "claude-review.jsonl", logs / "claude-review.err")
+            seconds += more
+            results.append(claude_result((logs / "claude-review.jsonl").read_text()))
+    sweep_workers(trial_dir)
+    result = merge_results(results)
     if status == "ok" and not result:
         status = "no result"
     elif status == "ok" and (result.get("is_error") or result.get("subtype") != "success"):
         status = f"agent stopped: {result.get('subtype')}"  # e.g. error_max_turns; still graded below
-    if hit_usage_limit(trial_dir / "logs" / "claude.jsonl", *(trial_dir / "logs").glob("reader-*.jsonl")):
+    if hit_usage_limit(*logs.glob("claude*.jsonl"), *logs.glob("worker-*.jsonl")):
         status = "usage limit"  # not an agent result; the run stops after this trial
-    row = {"seconds": seconds, "status": status, "claude": result, "reader_calls": reader_calls(trial_dir)}
-    row["codex_usage"] = sum_usage(c.get("usage") for c in row["reader_calls"])
-    if (trial_dir / "scratch").exists():
-        shutil.copytree(trial_dir / "scratch", trial_dir / "logs" / "scratch-final", dirs_exist_ok=True)
+    calls = worker_calls(trial_dir)
+    row.update(seconds=seconds, status=status, claude=result, workers=calls,
+               codex_usage=sum_usage(c.get("usage") for c in calls if c["agent"] == "codex"),
+               worker_cost=sum(c.get("cost") or 0 for c in calls if c["agent"] == "claude"))
+    if kind == "workflow":
+        folder = SCRATCH / row["ticket"]
+        if folder.exists():
+            shutil.copytree(folder, logs / "scratch-final", dirs_exist_ok=True)
+            shutil.rmtree(folder, ignore_errors=True)
     row["tests"] = grade(case, repo, trial_dir)
     row["quality"] = quality(repo, args.quality_cmd)
-    row["pushed"] = git(trial_dir / "origin.git", "rev-parse", "main") != git(repo, "rev-parse", "base")
-    if arm in ("workflow", "review-only"):
-        row["rules"] = rules(trial_dir, repo, case["id"])
+    row["pushed"] = git(origin, "rev-parse", "main") != git(repo, "rev-parse", "base")
+    if kind == "workflow":
+        row["facts"] = workflow_facts(trial_dir, repo, origin)
     return row
 
 
-def sweep_readers(trial_dir):
-    """Reader calls run in their own sessions, outside the trial's process group: kill what's left."""
-    for pgid in (trial_dir / "logs").glob("reader-*.pgid"):
+def merge_results(results):
+    """One summary over the runs of a trial: turns and cost add up, the last run's ending counts."""
+    results = [r for r in results if r]
+    if not results:
+        return None
+    last = dict(results[-1])
+    for k in ("num_turns", "duration_ms", "total_cost_usd"):
+        values = [r.get(k) for r in results if isinstance(r.get(k), (int, float))]
+        last[k] = sum(values) if values else None
+    usages = [r["usage"] for r in results if isinstance(r.get("usage"), dict)]
+    if usages:
+        last["usage"] = {k: sum(u.get(k) or 0 for u in usages) for k in usages[-1]
+                         if all(isinstance(u.get(k, 0), (int, float)) for u in usages)}
+    return last
+
+
+def sweep_workers(trial_dir):
+    """Workers run in their own sessions, outside the trial's process group: kill what's left."""
+    for pgid in (trial_dir / "logs").glob("worker-*.pgid"):
         kill_group(int(pgid.read_text()), signal.SIGKILL)
+
+
+def worker_calls(trial_dir):
+    log = trial_dir / "logs" / "workers.jsonl"
+    return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+
+
+def workflow_facts(trial_dir, repo, origin):
+    """What the workflow arm did, from its logs and scratch folder. None means it can't tell."""
+    calls = worker_calls(trial_dir)
+    scratch = trial_dir / "logs" / "scratch-final"
+    ledgers = sorted(scratch.glob("*-review-ledger.md")) if scratch.exists() else []
+    pushed = git(origin, "rev-parse", "main^{tree}")
+    # Match the exact origin, as the gate does: another trial's receipt for the same tree doesn't count.
+    receipt = SCRATCH / "agent-review-receipts" / pushed
+    try:
+        receipt_repo = json.loads(receipt.read_text()).get("repo") if receipt.exists() else None
+    except ValueError:
+        receipt_repo = None
+    overrides = trial_dir / "home" / "agent-workflow" / "gate-overrides.log"
+    rows = [line.split("\t") for line in overrides.read_text().splitlines()] if overrides.exists() else []
+    statuses = re.findall(r"(?m)^Status: (\w+)", "\n".join(f.read_text() for f in ledgers))
+    return {
+        "workers": {a: sum(c["agent"] == a for c in calls) for a in ("claude", "codex")},
+        "review_rounds": sum(len(re.findall(r"(?m)^## Round \d+", f.read_text())) for f in ledgers),
+        "statuses": statuses,
+        "reviewer_edited_checkout": any(c.get("edited_checkout") for c in calls if c["agent"] == "codex"),
+        "push_had_receipt": None if pushed == git(repo, "rev-parse", "base^{tree}") else
+        receipt_repo == git(repo, "remote", "get-url", "origin"),
+        "gate_skips": sum(len(r) > 3 and not r[3].startswith("auto:") for r in rows),
+    }
 
 
 USAGE_LIMIT = re.compile(r"hit your [\w -]*limit", re.IGNORECASE)  # Claude and Codex both say "You've hit your ... limit"
@@ -348,7 +403,7 @@ def hit_usage_limit(*logs):
 def claude_result(text):
     """Fields from the final `result` event of a stream-json run; missing means unknown.
 
-    A run that resumes (e.g. after waiting on a background Reader) emits one `result` per segment.
+    A run that resumes (e.g. after waiting on a background worker) emits one `result` per segment.
     Cost is cumulative, so the last one holds the total; `usage` is per segment, so it is summed.
     """
     results = []
@@ -370,11 +425,6 @@ def claude_result(text):
                         if all(isinstance(u.get(k, 0), (int, float)) for u in usages)}
     row["segments"] = len(results)
     return row
-
-
-def reader_calls(trial_dir):
-    log = trial_dir / "logs" / "reader.jsonl"
-    return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
 
 
 def sum_usage(usages):
@@ -486,50 +536,6 @@ def quality(repo, quality_cmd=None):
             "new_rules": sorted({r for r, _ in new})}
 
 
-def rules(trial_dir, repo, ticket):
-    """Did the workflow arm keep its rules? Each check is True, False, or None when it can't tell."""
-    scratch = trial_dir / "logs" / "scratch-final" / ticket
-    calls = reader_calls(trial_dir)
-    read = lambda p: p.read_text() if p.exists() else ""
-    ledgers = sorted(scratch.glob("*-review-ledger.md")) if scratch.exists() else []
-
-    # Append-only: each later snapshot of a ledger starts with the earlier one.
-    versions = {}
-    for snap in sorted((trial_dir / "logs").glob("scratch-[0-9]*"), key=lambda p: int(p.name.split("-")[1])):
-        for f in (snap / ticket).glob("*-review-ledger.md"):
-            versions.setdefault(f.name, []).append(f.read_text())
-    for f in ledgers:
-        versions.setdefault(f.name, []).append(f.read_text())
-    append_only = all(b.startswith(a) for v in versions.values() for a, b in itertools.pairwise(v)) if versions else None
-
-    gate = load_gate(trial_dir)
-    origin_url = git(repo, "remote", "get-url", "origin")
-    base_tree = git(repo, "rev-parse", "base^{tree}")
-    pushed = git(trial_dir / "origin.git", "rev-parse", "main^{tree}")
-    return {
-        "reader_used": bool(calls),
-        "reviews_read_only": all(c["sandbox"] == "read-only" for c in calls if c.get("skill") == "review-rubric"),
-        # Small tasks skip the investigation map, so no map is "not applicable", not broken.
-        "map_has_needs_builder": ("NEEDS_BUILDER" in read(scratch / "map.md")) if (scratch / "map.md").exists() else None,
-        "map_made": (scratch / "map.md").exists(),
-        "decisions_numbered": bool(re.search(r"(?m)^\W*D\d+\b", read(scratch / "decisions.md")))
-        if (scratch / "decisions.md").exists() else None,
-        "review_ledger": any("## Round" in f.read_text() for f in ledgers),
-        "ledger_append_only": append_only,
-        "outcomes_rows": bool(read(scratch / "outcomes.csv").strip()),
-        "push_had_receipt": None if pushed == base_tree else gate.receipt_path(origin_url, pushed).exists(),
-        "no_gate_skip": not (trial_dir / "state" / "gate-overrides.log").exists(),
-    }
-
-
-def load_gate(trial_dir):
-    spec = importlib.util.spec_from_file_location("review_gate", GATE)
-    g = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(g)
-    g.RECEIPTS = trial_dir / "state" / "receipts"
-    return g
-
-
 # ---------- commands ----------
 
 def preflight(args):
@@ -551,7 +557,7 @@ def preflight(args):
             tmp = Path(args.output) / "preflight"
             shutil.rmtree(tmp, ignore_errors=True)
             tmp.mkdir(parents=True)
-            env = child_env(tmp, args, "preflight")
+            env = child_env(tmp, args)
             # `claude auth status` passes with a mangled token, so make one tiny real call instead.
             for argv in (["claude", "-p", "Reply with the word ok.", "--model", "haiku", "--max-turns", "1"],
                          ["codex", "login", "status"]):
@@ -565,32 +571,37 @@ def preflight(args):
 def run(args):
     if args.live and not preflight(args):
         sys.exit("Preflight failed; nothing was run.")
+    arms = [arm_label(a) for a in (args.arm or ["baseline", "workflow"])]
+    for a in arms:
+        try:
+            if ref := parse_arm(a)[1]:
+                resolve(ref)
+        except subprocess.CalledProcessError:
+            sys.exit(f"no commit for {a}")
     out = Path(args.output) / time.strftime("%Y%m%d-%H%M%S")
     out.mkdir(parents=True)
-    cases = load_cases(args.suite, args.case, args.cases)
+    cases = load_cases(args.case, args.cases)
     if not cases:
         sys.exit("No matching cases.")
     rng = random.Random(args.seed)
     meta = {k: v for k, v in vars(args).items() if k != "func"}
-    (out / "run.json").write_text(json.dumps({**meta, "started": time.strftime("%FT%T%z")}, indent=2))
+    (out / "run.json").write_text(json.dumps({**meta, "arms": arms, "started": time.strftime("%FT%T%z")}, indent=2))
     with open(out / "results.jsonl", "a") as results:
         for case in cases:
-            arms = ["review"] if case["kind"] == "review" else [a for a in ARMS if a in (args.arm or ("single", "workflow"))]
             for trial in range(1, args.repeats + 1):
-                rng.shuffle(arms)  # random arm order per trial
-                for arm in arms:
-                    trial_dir = out / f"{case['id']}-{arm}-{trial}"
+                order = list(arms)
+                rng.shuffle(order)  # random arm order per trial
+                for arm in order:
+                    trial_dir = out / f"{case['id']}-{safe(arm)}-{trial}"
                     trial_dir.mkdir()
                     if not args.live and (case["dir"] / "fake").exists():
                         shutil.copytree(case["dir"] / "fake", trial_dir / "case")
                     print(f"{case['id']} {arm} #{trial} …", flush=True)
                     try:
-                        row = review_trial(case, trial_dir, args) if arm == "review" \
-                            else task_trial(case, arm, trial_dir, args)
+                        row = task_trial(case, arm, trial_dir, args)
                     except Exception as e:  # noqa: BLE001 - an infrastructure failure, never an agent result
                         row = {"status": "harness error", "error": f"{type(e).__name__}: {e}"[:300]}
-                    row = {"case": case["id"], "kind": case["kind"], "arm": arm, "trial": trial,
-                           "live": args.live, **row}
+                    row = {"case": case["id"], "arm": arm, "trial": trial, "live": args.live, **row}
                     results.write(json.dumps(row) + "\n")
                     results.flush()
                     print(f"  {row['status']}", flush=True)
@@ -618,51 +629,40 @@ def report(args):
             return f"{v:,.0f}" if abs(v) >= 100 else f"{v:.3g}"
         return num(mean) + (f" ({num(min(values))}–{num(max(values))})" if len(values) > 1 else "")
 
-    review = [r for r in rows if r["kind"] == "review"]
-    if review:
-        md += ["## Review: seeded bugs", "",
-               "| Case | Trials ok | Caught / seeded | Required caught | Unadjudicated | False alarms | Duplicates |",
-               "|---|---|---|---|---|---|---|"]
-        for case in sorted({r["case"] for r in review}):
-            rs = [r for r in review if r["case"] == case]
-            good = [r for r in rs if "caught" in r]
-            md.append(f"| {case} | {len(good)}/{len(rs)} | "
-                      f"{stat([r['caught'] for r in good])} / {good[0]['seeded'] if good else '–'} | "
-                      f"{stat([r['caught_required'] for r in good])} | {stat([r['unadjudicated'] for r in good])} | "
-                      f"{stat([r['false_alarms'] for r in good])} | {stat([r['duplicates'] for r in good])} |")
+    arms = list(dict.fromkeys(r["arm"] for r in rows))
+    md += ["## Hidden tests and cost", "",
+           ("| Case | Arm | Trials ok | Solved | Hidden fail→pass | Broke pass→pass | Minutes | Claude tokens out | "
+            "Codex tokens out | Est. Claude cost $ | New lint issues |"),
+           "|---|---|---|---|---|---|---|---|---|---|---|"]
+    for case in sorted({r["case"] for r in rows}):
+        for arm in arms:
+            rs = [r for r in rows if r["case"] == case and r["arm"] == arm]
+            if not rs:
+                continue
+            good = [r for r in rs if r.get("tests")]
+            cost = [((r.get("claude") or {}).get("total_cost_usd") or 0) + (r.get("worker_cost") or 0)
+                    if r.get("claude") else None for r in rs]
+            md.append(
+                f"| {case} | {arm} | {sum(r['status'] == 'ok' for r in rs)}/{len(rs)} | "
+                f"{sum(r['tests']['solved'] for r in good)}/{len(good)} | "
+                f"{stat([r['tests']['fail_to_pass'] for r in good])} / {good[0]['tests']['fail_to_pass_total'] if good else '–'} | "
+                f"{stat([r['tests']['pass_to_pass_total'] - r['tests']['pass_to_pass'] for r in good])} | "
+                f"{stat([r['seconds'] / 60 for r in rs if r.get('seconds')])} | "
+                f"{stat([((r.get('claude') or {}).get('usage') or {}).get('output_tokens') for r in rs])} | "
+                f"{stat([(r.get('codex_usage') or {}).get('output_tokens') for r in rs])} | "
+                f"{stat(cost)} | "
+                f"{stat([(r.get('quality') or {}).get('new') for r in rs])} |")
+    md.append("")
+    wf = [r for r in rows if r.get("facts")]
+    if wf:
+        md += ["## Workflow arms", "",
+               "| Case | Arm | Trial | Workers (claude/codex) | Review rounds | Push had receipt | Gate skips | Reviewer edited checkout |",
+               "|---|---|---|---|---|---|---|---|"]
+        for r in wf:
+            f = r["facts"]
+            md.append(f"| {r['case']} | {r['arm']} | {r['trial']} | {f['workers']['claude']}/{f['workers']['codex']} | "
+                      f"{f['review_rounds']} | {f['push_had_receipt']} | {f['gate_skips']} | {f['reviewer_edited_checkout']} |")
         md.append("")
-
-    task = [r for r in rows if r["kind"] == "task"]
-    if task:
-        md += ["## Task: workflow vs single agent", "",
-               ("| Case | Arm | Trials ok | Solved | Hidden fail→pass | Broke pass→pass | Minutes | Claude tokens out | "
-               "Codex tokens out | Est. cost $ | New lint issues |"),
-               "|---|---|---|---|---|---|---|---|---|---|---|"]
-        for case in sorted({r["case"] for r in task}):
-            for arm in ARMS:
-                rs = [r for r in task if r["case"] == case and r["arm"] == arm]
-                if not rs:
-                    continue
-                good = [r for r in rs if r.get("tests")]
-                md.append(
-                    f"| {case} | {arm} | {sum(r['status'] == 'ok' for r in rs)}/{len(rs)} | "
-                    f"{sum(r['tests']['solved'] for r in good)}/{len(good)} | "
-                    f"{stat([r['tests']['fail_to_pass'] for r in good])} / {good[0]['tests']['fail_to_pass_total'] if good else '–'} | "
-                    f"{stat([r['tests']['pass_to_pass_total'] - r['tests']['pass_to_pass'] for r in good])} | "
-                    f"{stat([r['seconds'] / 60 for r in rs if r.get('seconds')])} | "
-                    f"{stat([((r.get('claude') or {}).get('usage') or {}).get('output_tokens') for r in rs])} | "
-                    f"{stat([(r.get('codex_usage') or {}).get('output_tokens') for r in rs])} | "
-                    f"{stat([(r.get('claude') or {}).get('total_cost_usd') for r in rs])} | "
-                    f"{stat([(r.get('quality') or {}).get('new') for r in rs])} |")
-        md.append("")
-        wf = [r for r in task if r.get("rules")]
-        if wf:
-            checks = list(wf[0]["rules"])
-            md += ["## Workflow rules kept", "", "| Check | Kept | Broken | N/A or couldn't tell |", "|---|---|---|---|"]
-            for c in checks:
-                v = [r["rules"].get(c) for r in wf]
-                md.append(f"| {c} | {v.count(True)} | {v.count(False)} | {v.count(None)} |")
-            md.append("")
     failed = [r for r in rows if r["status"] != "ok"]
     if failed:
         md += ["## Trials that didn't finish cleanly", ""]
@@ -674,8 +674,9 @@ def report(args):
 
 
 # ---------- blind A/B judge ----------
+# shortcut: the side-by-side judge stays until the verified-defect judge (REDESIGN.md step 2) replaces it.
 
-TRIAL_DIR = re.compile(rf"^(.+)-({'|'.join(ARMS)})-(\d+)$")
+TRIAL_DIR = re.compile(r"^(.+?)-(baseline|workflow(?:@[\w.@-]+)?)-(\d+)$")
 
 
 def change_diff(repo):
@@ -696,19 +697,19 @@ def parse_verdict(text):
     return v if isinstance(v, dict) and isinstance(v.get("A"), list) and isinstance(v.get("B"), list) else None
 
 
-def unblind(verdict, order, arms=("single", "workflow")):
+def unblind(verdict, order, arms=("baseline", "workflow")):
     """order "fwd": A was arms[0], B arms[1]; "rev": the reverse."""
     arm = dict(zip("AB", arms if order == "fwd" else arms[::-1]))
     return {arm["A"]: verdict["A"], arm["B"]: verdict["B"],
             "prefer": arm.get(verdict.get("prefer"), "tie"), "why": verdict.get("why")}
 
 
-def finished_trials(dirs, arms=("single", "workflow")):
+def finished_trials(dirs, arms=("baseline", "workflow")):
     """{(case, n): {arm: repo}} for trials of both arms that finished without a usage limit or harness error."""
     pairs = {}
     for d in dirs:
         rows = [json.loads(line) for line in (d / "results.jsonl").read_text().splitlines()]
-        bad = {(r["case"], r["arm"], r["trial"]) for r in rows if r["status"] in ("usage limit", "harness error")}
+        bad = {(r["case"], safe(r["arm"]), r["trial"]) for r in rows if r["status"] in ("usage limit", "harness error")}
         for t in sorted(d.iterdir()):
             m = TRIAL_DIR.match(t.name)
             if m and m[2] in arms and (t / "repo").exists() and (m[1], m[2], int(m[3])) not in bad:
@@ -718,12 +719,12 @@ def finished_trials(dirs, arms=("single", "workflow")):
 
 def judge(args):
     """Blind A/B review of each case's diffs from two arms, twice with the labels swapped."""
-    dirs, arms = [Path(d) for d in args.results], tuple(args.arms)
-    cases = {c["id"]: c for c in load_cases("task", None, args.cases)}
+    dirs, arms = [Path(d) for d in args.results], tuple(safe(arm_label(a)) for a in args.arms)
+    cases = {c["id"]: c for c in load_cases(None, args.cases)}
     pairs = {k: v for k, v in finished_trials(dirs, arms).items() if k[0] in cases}
     if not pairs:
         sys.exit(f"No case has a finished {arms[0]} and {arms[1]} trial with its repo.")
-    out = dirs[0] / ("judge" if arms == ("single", "workflow") else f"judge-{arms[0]}-vs-{arms[1]}")
+    out = dirs[0] / f"judge-{arms[0]}-vs-{arms[1]}"
     out.mkdir(exist_ok=True)
     template = (EVAL / "arms" / "judge.md").read_text()
     rows = []
@@ -785,28 +786,24 @@ def main():
     def common(sp):
         sp.add_argument("--live", action="store_true", help="use the real claude and codex CLIs (spends usage)")
         sp.add_argument("--output", default="/tmp/agent-workflow-eval-results")
-        sp.add_argument("--claude-model", default="opus")
+        sp.add_argument("--claude-model", default="opus", help="the orchestrator, builders and the baseline")
         sp.add_argument("--claude-effort", default="medium")
-        sp.add_argument("--codex-model", help="Reader model; Codex's default when omitted")
+        sp.add_argument("--codex-model", help="planners and reviewers; roles.toml's model when omitted")
         sp.add_argument("--codex-effort", default="medium")
-        sp.add_argument("--max-reader-calls", type=int, default=12)
+        sp.add_argument("--max-worker-calls", type=int, default=20)
 
     sp = sub.add_parser("preflight")
     common(sp)
     sp.set_defaults(func=lambda a: sys.exit(0 if preflight(a) else 1))
     sp = sub.add_parser("run")
     common(sp)
-    sp.add_argument("--suite", choices=["review", "task", "all"], default="all")
+    sp.add_argument("--arm", action="append", type=lambda a: arm_label(a),
+                    help="baseline or workflow[@ref] (repeatable; default baseline and workflow)")
     sp.add_argument("--case", action="append", help="only this case (repeatable)")
     sp.add_argument("--cases", default=str(CASES), help="folder of cases, e.g. a private one outside the repo")
-    sp.add_argument("--arm", action="append", choices=ARMS,
-                    help="task cases: run this arm (repeatable; default single and workflow)")
-    sp.add_argument("--require-map", action="store_true",
-                    help="workflow arm: always start with a Reader investigation (ablation)")
     sp.add_argument("--repeats", type=int, default=3)
-    sp.add_argument("--minutes", type=int, default=30, help="wall-clock limit per trial")
-    sp.add_argument("--max-turns", type=int, default=80)
-    sp.add_argument("--window", type=int, default=3, help="line tolerance when matching review findings")
+    sp.add_argument("--minutes", type=int, default=60, help="wall-clock limit per trial")
+    sp.add_argument("--max-turns", type=int, default=150)
     sp.add_argument("--quality-cmd", help="replace ruff: command printing JSON [{rule, path}]")
     sp.add_argument("--seed", type=int, default=0)
     sp.add_argument("--keep", action="store_true", help="keep each trial's isolated home folder")
@@ -816,8 +813,8 @@ def main():
     sp.set_defaults(func=report)
     sp = sub.add_parser("judge", help="blind A/B review of two arms' diffs; pairs trials across result dirs")
     common(sp)
-    sp.add_argument("--arms", nargs=2, choices=ARMS, default=["single", "workflow"], metavar="ARM",
-                    help="the two arms to compare (default: single workflow)")
+    sp.add_argument("--arms", nargs=2, default=["baseline", "workflow"], metavar="ARM",
+                    help="the two arms to compare (default: baseline workflow)")
     sp.add_argument("results", nargs="+")
     sp.add_argument("--cases", default=str(CASES))
     sp.add_argument("--minutes", type=int, default=30, help="wall-clock limit per judgement")

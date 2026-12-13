@@ -116,7 +116,8 @@ def main():
     p.add_argument("--exclude", help="regex of ticket names to leave out")
     a = p.parse_args()
     paths = a.csv or sorted(glob.glob(os.path.expanduser("~/.agent-workflow/evidence/**/outcomes.csv"), recursive=True)
-                            + glob.glob("/tmp/*/outcomes.csv"))
+                            + [f for f in glob.glob("/tmp/*/outcomes.csv")
+                               if not os.path.exists(os.path.join(os.path.dirname(f), ".eval-trial"))])
     if not paths:
         sys.exit("No outcomes.csv files found.")
     print(markdown(summarize(load(paths, a.exclude))))

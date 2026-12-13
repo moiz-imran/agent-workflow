@@ -481,7 +481,8 @@ def status(folder):
 
 
 def board(ticket=None, root=Path("/tmp"), now=None):
-    folders = [root / ticket] if ticket else sorted(p.parent for p in root.glob("*/pipeline.json"))
+    folders = [root / ticket] if ticket else sorted(p.parent for p in root.glob("*/pipeline.json")
+                                                     if not (p.parent / ".eval-trial").exists())  # eval/run.py trials
     out = [status(f) for f in folders]
     if ticket:
         return out
@@ -826,7 +827,7 @@ def main():
         print(start(p, f"{a.ticket} {phase} {name.removeprefix('build-')}" if is_build else f"{a.ticket} {phase}", agent, s, checkout=checkout))
         task = " --task <task id>" if HOST["deps"] else ""  # a host without deps has no task id to record
         if phase.startswith("review"):
-            rnd = phase.split("r", 1)[1]
+            rnd = phase.removeprefix("review r")
             rname = T.repo_name(checkout)
             if task:
                 print(f"then: python3 -I ~/agent-workflow/bin/pipeline.py set --ticket {a.ticket}{task}")

@@ -1,110 +1,90 @@
 # Evaluate the workflow
 
-This harness measures the first, two-agent version of the workflow (Claude builds, Codex reads and reviews). The gate, instructions and skills it runs are pinned under [`v1/`](v1/), so results stay comparable as the main workflow changes.
+This harness answers two questions on the same tickets:
 
-The review suite measures seeded-bug recall, duplicate findings and unmatched
-findings. It includes a clean control. The task suite compares a single Builder
-with a Builder that drives a Reader through `reader.py`. It measures hidden-test
-fail→pass and pass→pass, time, tokens, estimated cost, new lint issues and recorded
-workflow rules. The Reader uses the plain Codex CLI route.
+1. Does the workflow beat one agent that reviews its own work? Compare `baseline` with `workflow`.
+2. Does a change to the workflow help? Compare `workflow@<old ref>` with `workflow@<new ref>`.
 
-The `catalog-regions`, `invoice-po`, `book-series` and `note-moves` cases are harder: the
-defect sits in a module the ticket doesn't point at (a content fingerprint, a second writer,
-a storage mapper), or the spec replaces behaviour an existing public test still pins. Their
-hidden tests include ordinary valid input, so a fix that over-guards fails too. They are
-modelled on defects seen in real tickets, rebuilt as fictional stdlib code.
+The design and the plan for the next steps are in [`REDESIGN.md`](REDESIGN.md).
+
+## Arms
+
+| Arm | What runs |
+|---|---|
+| `baseline` | One Claude agent with `arms/baseline.md`. It implements and commits. Then the harness resumes its session with `arms/self-review.md`: review the diff, fix, test, push. |
+| `workflow@REF` | This repo's files at git ref `REF` (default `HEAD`), installed into the trial HOME the way the README's setup steps say. The orchestrator gets the installed `CLAUDE.md`, hooks and skills, plus `arms/workflow.md`. `REF` `.` is this checkout with its uncommitted edits. |
+
+The workflow arm keeps `eval/` and `clients/` out of the install, so agents can't read hidden tests or client rules. `bin/roles.local.toml` in the install points `[host] start` and `send` at a copy of `worker.py` in the trial folder. `worker.py` runs each worker to the end with the plain `claude` or `codex` CLI and logs it. `bin/checks.local.toml` gets the case's `checks` commands.
+
+## Run it
 
 Start offline, from the repository root:
 
 ```sh
 python3 -B -m unittest discover -s eval/tests -v
 python3 -B eval/run.py preflight
-python3 -B eval/run.py run --suite all --repeats 2 --output /tmp/eval-results
+python3 -B eval/run.py run --repeats 1 --output /tmp/eval-results
 python3 -B eval/run.py report /tmp/eval-results/<timestamp>
 ```
 
-Fake agents are the default. They replay reference solutions and findings, call
-the Reader launcher, and exercise the local push gate. Their scores test the
-harness, not agent ability. Optional `fake/config.json` selects `mode`:
-`timeout`, `nonzero`, `malformed`, or `push_without_receipt`. The last mode tries
-the hook without a receipt and must be rejected.
+Fake agents are the default. `fake_agent.py` plays the baseline, the orchestrator, the builder and the reviewer. The fake orchestrator drives the installed `pipeline.py` for real: builder, `checks.py`, `round.py save`, `ticket.py ready`, a CLEAN verdict, `record-review`, the receipt and the push gate hook. Its scores test the harness, not agent ability. An optional `fake/config.json` selects `mode`: `timeout`, `nonzero`, `malformed` or `push_without_receipt`. The last mode skips `record-review`, and the gate must deny the push.
 
-For live runs, sign into Claude Code and run `claude setup-token`, then export its
-value as `CLAUDE_CODE_OAUTH_TOKEN` without putting it in a file in this repo.
-Sign into Codex with `codex login`. Run:
+For live runs, sign in to Claude Code and run `claude setup-token`. Export its value as `CLAUDE_CODE_OAUTH_TOKEN`. Do not put it in a file in this repo. Sign in to Codex with `codex login`. Then run:
 
 ```sh
 python3 -B eval/run.py preflight --live
-python3 -B eval/run.py run --live --suite all --repeats 3 --minutes 30 --max-turns 80 --max-reader-calls 12
+python3 -B eval/run.py run --live --arm baseline --arm workflow --repeats 1 --minutes 60 --max-worker-calls 20
+python3 -B eval/run.py run --live --arm workflow@main --arm workflow@. --case task-invoice-po
 ```
 
-Live runs spend subscription usage. Preflight checks tool and isolated auth
-status without a model prompt. Model and effort flags are recorded in run.json.
-Wall time, Builder turns and Reader calls are bounded; Codex cost is not inferred
-from tokens. Claude's reported cost is an estimate, not a subscription invoice.
-Use a small pilot before increasing repeats.
+Live runs spend subscription usage. Start with one case and one repeat. `run.json` records the arms, models and limits. Each row in `results.jsonl` records the workflow commit (`sha`) it installed.
 
-Each trial gets a temporary HOME, separate Claude/Codex configuration, a private
-copy of Codex auth.json, and a local bare Git origin. API/provider variables are
-stripped; the Claude OAuth token is retained. Auth copies are removed after a
-trial unless `--keep` is supplied. Logs and scratch remain: treat live artifacts
-as sensitive. This is configuration isolation, not an OS sandbox. Tools retain
-filesystem and network access; machine-managed policy and inherited executable
-search paths still matter. The gate observes literal Bash push commands and
-receipts, not every possible publication route. Never run untrusted fixtures.
+## Limits and isolation
 
-Read report.md alongside results.jsonl. Failed trials appear separately; check
-status and coverage before interpreting scores. Review matches require the same
-path and a line within three lines of a gold span, one finding per bug. Severity
-is separate. Unmatched findings need human adjudication, not automatic rejection.
-Write `<trial>/adjudications.json` as `{"0":"real","2":"false"}` using zero-based
-finding indices. Current scoring reads this during a review trial; report alone
-does not rescore previously recorded results. Preserve the original outputs and
-recompute scoring explicitly when adjudicating an existing run.
+- Wall time and orchestrator turns are capped per trial. Worker calls are capped by `--max-worker-calls`. Each worker call is capped at 30 minutes (`EVAL_WORKER_TIMEOUT`).
+- Claude's reported cost is an estimate, not an invoice. Codex cost is not inferred from tokens.
+- Each trial gets a temporary HOME, its own Claude and Codex configuration, a private copy of Codex `auth.json` and a local bare origin named after the case. API and provider variables are removed. The Claude OAuth token stays. Auth copies are removed after a trial unless you pass `--keep`.
+- This is configuration isolation, not an OS sandbox. Agents keep filesystem and network access. Never run untrusted fixtures.
+- The workflow's scripts use fixed paths in `/tmp`: `/tmp/<ticket>`, `/tmp/agent-review-receipts` and `/tmp/agent-checks-cache`. Each trial uses its own ticket id (`EVAL-<digits>`). After the trial the harness copies the ticket folder to `logs/scratch-final/`, then deletes the folder, the trial's receipts and its checks cache entry.
+- Each live trial's `/tmp/EVAL-*` folder holds a `.eval-trial` marker file. The gate hook's archive, the Ticket Board and `eval/stats.py` skip folders that hold it. So a hook in one of your own sessions does not copy a trial into your real `~/agent-workflow/clients/`. Older copies of the workflow do not know the marker.
+- The workflow arm can also read your real `/tmp/<ticket>` folders, because they share `/tmp`. Treat live logs as sensitive.
 
-Hidden tests only check what a case's author thought to test. To compare the
-whole change, run the blind judge on finished task trials:
+## Read the results
+
+Read `report.md` alongside `results.jsonl`. Trials that did not finish cleanly are listed separately. Check them before you read any score.
+
+- Hidden tests: `fail→pass` is the task, `pass→pass` is what the change must not break. `Solved` means every hidden test passed.
+- The workflow table comes from the trial's logs and scratch folder: worker calls by agent, review rounds in the ledgers, whether the pushed tree had a receipt for this trial's origin, gate skips without an `auto:` reason, and whether a Codex worker changed the checkout.
+- Quality is secondary and never combined into one score. Ruff, when installed, counts new and fixed issues by rule and path. `--quality-cmd 'your-command'` replaces it. The command runs in each repo root and must print a JSON list such as `[{"rule":"S001","path":"app.py"}]`.
+
+Hidden tests check only what a case's author thought to test. To compare whole changes, run the blind judge on finished trials:
 
 ```sh
 python3 -B eval/run.py judge --live /tmp/eval-results/<timestamp> [more result dirs]
+python3 -B eval/run.py judge --live --arms workflow@main workflow@. /tmp/eval-results/<timestamp>
 ```
 
-For each case it diffs the single and workflow repos against `base` (`--arms review-only workflow` compares another pair; output then goes to `judge-<arm>-vs-<arm>/`), then asks a
-fresh Claude, with read-only tools on the pre-change code, to list real defects in
-diff A and diff B and say which it would merge. Each pair is judged twice with
-the labels swapped, so position bias shows up as disagreement. Trials that hit a
-usage limit or a harness error are skipped; result dirs from separate runs pair up
-by case and trial number. Output: `judge/judge.md` and `judge/judge.jsonl` in the
-first result dir. The judge's defects are claims, not ground truth: check the ones
-you cite. It is the same model family as the Builder, and larger diffs with more
-tests can read as more thorough. The prompt is `arms/judge.md`.
+For each case it diffs two arms' repos against `base`. A fresh Claude with read-only tools on the pre-change code lists the defects in diff A and diff B and says which it would merge. Each pair is judged twice with the labels swapped. Output goes to `judge-<arm>-vs-<arm>/` in the first result dir. The judge's defects are claims, not ground truth: check the ones you cite. `REDESIGN.md` step 2 replaces this judge with one whose defects need a failing test.
 
-Quality is secondary and never combined into one score. Ruff, when installed,
-counts new versus fixed issues by rule and path. `--quality-cmd 'your-command'`
-replaces it: the command runs in each repo root and must print a JSON list such as
-`[{"rule":"S001","path":"app.py"}]`. To wire Sonar, supply an adapter that runs
-your configured scanner, waits for analysis, checks errors and emits that list.
-No tested Sonar server adapter ships here. Do not expose scanner credentials to
-agents or commit them.
+## Cases
 
-To add a case, create `cases/<id>/case.json` with `kind` (`review` or `task`) and
-`summary`, plus a small fictional Python stdlib `repo/` containing SPEC.md and
-public unittest tests. Review cases add a `change/` overlay, optional `delete`
-paths and `change_message`, and `gold.json`: a list of `id`, `path`, `start_line`,
-`end_line`, `severity`, `what` objects with post-change line numbers. Clean
-controls use an empty gold list. Task cases add prompt.md, a `grade` command using
-verbose unittest from the grade root, and hidden/ overlaid only during grading.
-Some hidden tests must fail on base and all must pass with fake/solution/.
-Keep passing regression tests and traps for shallow fixes. Fake review responses
-live in fake/findings.json and match findings.schema.json.
+The `catalog-regions`, `invoice-po`, `book-series` and `note-moves` cases put the defect in a module the ticket doesn't point at (a content fingerprint, a second writer, a storage mapper), or the spec replaces behaviour that an existing public test still pins. Their hidden tests include ordinary valid input, so a fix that over-guards fails too. They are modelled on defects seen in real tickets, rebuilt as fictional standard-library code.
 
-Public fixtures can be memorised. Small samples are descriptive, not evidence of
-general superiority. Fake transports approximate documented formats; they do not
-validate a real CLI installation. Hidden tests are only as good as their spec
-coverage. Rule artifacts and receipts demonstrate recorded steps, not independent
-reasoning quality or tamper resistance.
+To add a case, create `cases/<id>/` with:
+
+- `case.json`: `kind` (`task`), `summary`, a `grade` command that runs verbose unittest from the grade root, and `checks`, the commands `checks.py` runs (for example `{"unit": "python3 -B -m unittest discover -q"}`).
+- `prompt.md`: the ticket text.
+- `repo/`: a small repo with SPEC.md and public unittest tests.
+- `hidden/`: tests overlaid only during grading. Some must fail on base, and all must pass with `fake/solution/`.
+- `fake/solution/`: the files the fake builder copies.
+
+`--cases DIR` reads cases from another folder, for example private cases outside this repo. A private case can replay a real repo with `"git": {"mirror": "<path>", "base": "<sha>"}` in `case.json`.
+
+Public fixtures can be memorised. Small samples describe, they do not prove. Fake agents approximate the CLIs' output formats. They do not test a real CLI installation.
 
 ## Results on a production codebase
+
+The first version of this harness measured these results. Its single-agent arm had no self-review step, and it ran the first version of the workflow.
 
 Five real backend tickets from a production-grade service, each replayed from the commit its
 original PR started from, with that PR author's tests visible. Each ticket was done once by a

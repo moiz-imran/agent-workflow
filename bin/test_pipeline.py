@@ -226,6 +226,9 @@ def main():
             assert Path(st["repos"][0]["path"]).name == "demo-repo"
             assert not (folder / "briefs" / "repair-demo-repo-r1.md").exists()
             assert [t["ticket"] for t in P.board(root=Path(d))] == [ticket]
+            (folder / ".eval-trial").write_text("")  # an eval/run.py trial: hidden from the board
+            assert P.board(root=Path(d)) == []
+            (folder / ".eval-trial").unlink()
             assert P.board(root=Path(d), now=st["updated"] + 15 * 86400) == []
             with open(folder / "outcomes.csv", "a") as f:
                 f.write(f"2026-11-29,{ticket},demo-repo,human,,,,,,,APPROVED,0,0,10\n")

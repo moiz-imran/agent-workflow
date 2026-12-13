@@ -4,8 +4,8 @@ target-version = "py311"
 # Pinned with the CI install, so every ruff that runs here applies the same rules.
 required-version = "0.17.6"
 
-# Planted bugs live in eval/cases, and eval/v1 is pinned for comparable eval results.
-extend-exclude = ["eval/cases", "eval/v1"]
+# Planted bugs live in eval/cases.
+extend-exclude = ["eval/cases"]
 
 [lint]
 # The 407 rules ruff 0.17.6 enables by default, listed so the set does not move with ruff releases.

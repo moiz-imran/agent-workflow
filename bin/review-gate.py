@@ -52,6 +52,7 @@ from checks import load_toml
 
 CONFIG = load_toml(HERE / "gates.toml")
 TICKET_DIR = re.compile(CONFIG.get("ticket", r"^[A-Z][A-Z0-9]+-\d+$"))
+EVAL_MARK = ".eval-trial"  # eval/run.py puts this in its trials' scratch folders: they are not real tickets
 REVIEW_SKILLS = CONFIG.get("review_skills", ["review-loop"])
 
 
@@ -491,7 +492,7 @@ def archive():
     """Copy ticket scratch folders under clients/<owner>/tickets; rebuild per-client and combined outcomes."""
     clients = ROOT / "clients"
     for folder in SCRATCH.iterdir():
-        if folder.is_dir() and TICKET_DIR.match(folder.name):
+        if folder.is_dir() and TICKET_DIR.match(folder.name) and not (folder / EVAL_MARK).exists():
             who = ticket_owner(folder)
             dest = clients / who / "tickets" / folder.name
             if who != "unsorted":  # filed as unsorted before its first round recorded the origin
@@ -2288,6 +2289,9 @@ def selftest():
         if origin:
             (SCRATCH / name / "x.origin").write_text(origin + "\n")
     (ROOT / "clients" / "clientb" / "tickets" / "AB-2").mkdir(parents=True)
+    (SCRATCH / "EVAL-1").mkdir()
+    (SCRATCH / "EVAL-1" / EVAL_MARK).write_text("")
+    (SCRATCH / "EVAL-1" / "outcomes.csv").write_text("2026-11-22,EVAL-1,x,1\n")
     archive()
     got = sorted(str(p.relative_to(ROOT)) for p in ROOT.glob("clients/*/tickets/*"))
     assert got == ["clients/clienta/tickets/AB-1", "clients/clientb/tickets/AB-2", "clients/unsorted/tickets/AB-3"], got

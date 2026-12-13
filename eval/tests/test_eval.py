@@ -13,14 +13,14 @@ from unittest.mock import patch
 
 EVAL = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(EVAL))
-import reader
 import run as harness
+import worker
 
 
 def options():
-    return argparse.Namespace(live=False, max_reader_calls=12, codex_effort='medium',
+    return argparse.Namespace(live=False, max_worker_calls=12, codex_effort='medium',
                               codex_model=None, claude_model='fake', claude_effort='medium',
-                              max_turns=10, minutes=1, quality_cmd=None, window=3, require_map=False)
+                              max_turns=10, minutes=1, quality_cmd=None)
 
 
 
@@ -47,11 +47,11 @@ class EvalTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
 
-    def fixture(self, name='task-inventory'):
-        case = next(c for c in harness.load_cases('all') if c['id'] == name)
+    def fixture(self, name='task-invoice-po'):
+        case = next(c for c in harness.load_cases() if c['id'] == name)
         trial = self.root / name
         trial.mkdir()
-        return case, trial, harness.stage(case, trial)
+        return case, trial, harness.stage(case, trial)[0]
 
     def test_no_real_agents(self):
         for provider in ('claude', 'codex'):
@@ -66,34 +66,10 @@ class EvalTests(unittest.TestCase):
             log.write_text('{"result": "You hit your 5-hour limit, resets 2am"}')
             self.assertTrue(harness.hit_usage_limit(Path(d) / "missing.jsonl", log))
 
-    def test_score(self):
-        g = {'id': 'G1', 'path': 'app.py', 'start_line': 10, 'end_line': 10, 'severity': 'Blocking'}
-        f = {k: v for k, v in g.items() if k != 'id'}
-        f['start_line'] = f['end_line'] = 13
-        novel = dict(f, path='other.py')
-        r = harness.score_review([f, f, novel, novel], [g], 3, {'2': 'real', '3': 'false'})
-        self.assertEqual((r['caught'], r['duplicates'], r['novel_real'], r['false_alarms']), (1, 1, 1, 1))
-        self.assertEqual(harness.score_review([f], [g], 2)['caught'], 0)
-        self.assertEqual(harness.score_review([f], [])['unadjudicated'], 1)
-        self.assertEqual(harness.score_review([], [])['caught'], 0)
-        self.assertEqual(harness.score_review([f], [g, dict(g, id='G2')])['caught'], 1)
-        also = dict(g, also=[{'path': 'other.py', 'start_line': 1, 'end_line': 5}])
-        self.assertEqual(harness.score_review([dict(f, path='other.py', start_line=4, end_line=4)], [also])['caught'], 1)
-
-    def test_valid_findings(self):
-        good = {'path': 'a.py', 'start_line': 2, 'end_line': 3, 'severity': 'Blocking', 'title': 't', 'evidence': 'e'}
-        for value in ({}, [], {'findings': []}, {'findings': [{'path': 'x'}], 'covered': [], 'not_covered': []},
-                      {'findings': [dict(good, start_line=5)], 'covered': [], 'not_covered': []},
-                      {'findings': [dict(good, start_line=True)], 'covered': [], 'not_covered': []},
-                      {'findings': [dict(good, title='')], 'covered': [], 'not_covered': []}):
-            with self.assertRaises(ValueError):
-                harness.valid_findings(value)
-        self.assertEqual(harness.valid_findings({'findings': [good], 'covered': ['a.py'], 'not_covered': []})['findings'], [good])
-
     def test_usage(self):
         text = 'bad\n' + json.dumps({'type': 'turn.completed', 'usage': {'input_tokens': 3}})
-        self.assertEqual(reader.usage_from_jsonl(text + '\n' + text), {'input_tokens': 6})
-        self.assertIsNone(reader.usage_from_jsonl('bad'))
+        self.assertEqual(worker.codex_usage(text + '\n' + text), {'input_tokens': 6})
+        self.assertIsNone(worker.codex_usage('bad'))
         self.assertIsNone(harness.claude_result('bad'))
         self.assertEqual(harness.claude_result(json.dumps({'type': 'result', 'usage': {'output_tokens': 4}}))['usage'], {'output_tokens': 4})
         self.assertEqual(harness.sum_usage([None, {'a': 2}, {'a': 3}]), {'a': 5})
@@ -152,15 +128,15 @@ class EvalTests(unittest.TestCase):
         self.assertNotEqual(code, 0)
 
     def test_cases_and_grade(self):
-        for case in harness.load_cases('all'):
+        for case in harness.load_cases():
             with self.subTest(case=case['id']):
                 public = subprocess.run([sys.executable, '-B', '-m', 'unittest', 'discover', '-v'], check=False, cwd=case['dir'] / 'repo', capture_output=True)
                 self.assertEqual(public.returncode, 0, public.stderr.decode())
-                if case['kind'] != 'task':
-                    continue
+                self.assertTrue(case.get('checks'), 'the workflow arm needs checks for checks.py')
                 trial = self.root / case['id']
                 trial.mkdir()
-                repo = harness.stage(case, trial)
+                repo, origin = harness.stage(case, trial)
+                self.assertEqual(origin.name, case['id'] + '.git')  # the workflow names the repo after its origin
                 shutil.copytree(case['dir'] / 'fake' / 'solution', repo, dirs_exist_ok=True)
                 r = harness.grade(case, repo, trial)
                 self.assertGreater(r['fail_to_pass_total'], 0)
@@ -170,11 +146,12 @@ class EvalTests(unittest.TestCase):
 
     def test_environment(self):
         with patch.dict(os.environ, {'OPENAI_API_KEY': 'secret', 'OTHER_TOKEN': 'secret', 'CLAUDE_CODE_OAUTH_TOKEN': 'allowed'}):
-            env = harness.child_env(self.root, options(), 'x')
+            env = harness.child_env(self.root, options())
         self.assertNotIn('OPENAI_API_KEY', env)
         self.assertNotIn('OTHER_TOKEN', env)
         self.assertEqual(env['CLAUDE_CODE_OAUTH_TOKEN'], 'allowed')
         self.assertEqual(env['HOME'], str(self.root / 'home'))
+        self.assertTrue((self.root / 'bin' / 'worker.py').exists())  # agents get a copy, never the eval folder's path
 
     @unittest.skipUnless(shutil.which('ruff'), 'ruff missing')
     def test_quality(self):
@@ -201,11 +178,11 @@ class EvalTests(unittest.TestCase):
         # A marker proves TERM reached the descendant, not just the group leader.
         self.assertEqual(marker.read_text(), 'yes')
 
-    def test_reader_sessions_are_swept(self):
+    def test_worker_sessions_are_swept(self):
         (self.root / 'logs').mkdir()
         p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'], start_new_session=True)
-        (self.root / 'logs' / 'reader-1.pgid').write_text(str(p.pid))
-        harness.sweep_readers(self.root)
+        (self.root / 'logs' / 'worker-1.pgid').write_text(str(p.pid))
+        harness.sweep_workers(self.root)
         self.assertEqual(p.wait(timeout=10), -9)
 
     def test_timeout_term_resistant_descendant(self):
@@ -226,41 +203,6 @@ class EvalTests(unittest.TestCase):
             except ProcessLookupError:
                 pass
 
-    def test_rules(self):
-        case, trial, repo = self.fixture()
-        env = harness.child_env(trial, options(), case['id'])
-        ticket = case['id']
-        for snap, content in [('scratch-1', 'old'), ('scratch-final', 'replacement')]:
-            folder = trial / 'logs' / snap / ticket
-            folder.mkdir(parents=True)
-            (folder / 'repo-review-ledger.md').write_text(content)
-        (repo / 'extra').write_text('changed')
-        harness.git(repo, 'add', '-A')
-        harness.git(repo, 'commit', '-qm', 'test(fixture): change')
-        harness.git(repo, 'push', 'origin', 'main')
-        with patch.dict(os.environ, env):
-            r = harness.rules(trial, repo, ticket)
-        self.assertFalse(r['ledger_append_only'])
-        self.assertFalse(r['push_had_receipt'])
-
-    def test_end_to_end(self):
-        result = subprocess.run([sys.executable, '-B', str(EVAL / 'run.py'), 'run', '--suite', 'all', '--repeats', '1', '--output', str(self.root)], check=False, capture_output=True, text=True)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        output = next(self.root.glob('*/results.jsonl'))
-        self.assertEqual(list(output.parent.glob('*/logs/reader-*.pgid')), [])  # finished Reader calls leave no record
-        self.assertTrue(list(output.parent.glob('*/logs/reader-1.jsonl')))
-        rows = [json.loads(line) for line in output.read_text().splitlines()]
-        kinds = [c['kind'] for c in harness.load_cases('all')]
-        self.assertEqual(len(rows), kinds.count('review') + 2 * kinds.count('task'))  # tasks run single and workflow
-        self.assertTrue(all(r['status'] == 'ok' for r in rows), rows)
-        self.assertTrue(all(r['tests']['solved'] for r in rows if r['kind'] == 'task'))
-        self.assertIn('Fake agents', output.with_name('report.md').read_text())
-        judged = subprocess.run([sys.executable, '-B', str(EVAL / 'run.py'), 'judge', str(output.parent)],
-                                check=False, capture_output=True, text=True)
-        self.assertEqual(judged.returncode, 0, judged.stderr)
-        verdicts = [json.loads(line) for line in (output.parent / 'judge' / 'judge.jsonl').read_text().splitlines()]
-        self.assertTrue(verdicts and all(v['prefer'] == 'tie' for v in verdicts), verdicts)
-
     def test_claude_result_sums_segments(self):
         def seg(cost, out):
             return json.dumps({'type': 'result', 'subtype': 'success', 'total_cost_usd': cost,
@@ -269,40 +211,6 @@ class EvalTests(unittest.TestCase):
         self.assertEqual((r['total_cost_usd'], r['usage'], r['segments']), (2.5, {'output_tokens': 15}, 2))
         self.assertIsNone(harness.claude_result('{"type": "assistant"}'))
 
-    def test_arm_prompts(self):
-        case, _trial, _repo = self.fixture()
-        captured = {}
-        def fake_run(argv, cwd, env, stdin_text, timeout, out, err):
-            captured['system'] = argv[argv.index('--append-system-prompt') + 1]
-            Path(out).write_text('')
-            return 'ok', 0.0
-        for arm, require_map in (('review-only', False), ('workflow', True)):
-            t = self.root / arm
-            t.mkdir()
-            with patch.object(harness, 'run_proc', fake_run), patch.object(harness, 'grade', lambda *a: {}), \
-                    patch.object(harness, 'quality', lambda *a: {}), patch.object(harness, 'rules', lambda *a: {}):
-                harness.task_trial(case, arm, t, argparse.Namespace(**{**vars(options()), 'require_map': require_map}))
-            system = captured['system']
-            self.assertIn('How this evaluation wires the workflow', system)
-            self.assertNotIn('__', system.replace('__init__', ''))
-            if arm == 'review-only':
-                self.assertNotIn('map.md', system)
-                self.assertNotIn('decisions.md', system)
-            else:
-                self.assertIn('This task is not small', system)
-
-    def test_unblind(self):
-        v = {'A': [{'severity': 'blocking'}], 'B': [], 'prefer': 'A', 'why': 'x'}
-        self.assertEqual(harness.unblind(v, 'fwd')['prefer'], 'single')
-        self.assertEqual(harness.unblind(v, 'rev')['prefer'], 'workflow')
-        self.assertEqual(harness.unblind(v, 'rev')['workflow'], v['A'])
-        self.assertEqual(harness.unblind(dict(v, prefer='?'), 'fwd')['prefer'], 'tie')
-        self.assertEqual(harness.unblind(v, 'fwd', ('review-only', 'workflow'))['prefer'], 'review-only')
-        self.assertEqual(harness.TRIAL_DIR.match('task-a-review-only-2').groups(), ('task-a', 'review-only', '2'))
-        self.assertEqual(harness.parse_verdict('noise {"A": [], "B": [], "prefer": "B"} end')['prefer'], 'B')
-        self.assertIsNone(harness.parse_verdict('{"A": "x"}'))
-        self.assertIsNone(harness.parse_verdict('no json'))
-
     def test_change_diff_includes_untracked(self):
         _case, _trial, repo = self.fixture()
         (repo / 'new_file.py').write_text('x = 1\n')
@@ -310,8 +218,100 @@ class EvalTests(unittest.TestCase):
         self.assertEqual(harness.git(repo, 'status', '--short', '--', 'new_file.py'), '?? new_file.py')  # real index untouched
 
     def test_failure_recorded(self):
-        case = next(c for c in harness.load_cases('review') if c['id'] == 'review-clean')
+        case = harness.load_cases(['task-invoice-po'])[0]
         (self.root / 'case').mkdir()
         (self.root / 'case' / 'config.json').write_text('{"mode":"nonzero"}')
-        result = harness.review_trial(case, self.root, options())
-        self.assertNotEqual(result['status'], 'ok')
+        row = harness.task_trial(case, 'baseline', self.root, options())
+        self.assertNotEqual(row['status'], 'ok')
+        self.assertFalse(row['pushed'])
+
+    def test_parse_arm(self):
+        self.assertEqual(harness.parse_arm('baseline'), ('baseline', None))
+        self.assertEqual(harness.parse_arm('workflow'), ('workflow', 'HEAD'))
+        self.assertEqual(harness.arm_label('workflow@main'), 'workflow@main')
+        for bad in ('single', 'baseline@x', 'review-only'):
+            with self.assertRaises(argparse.ArgumentTypeError):
+                harness.parse_arm(bad)
+        self.assertEqual(harness.TRIAL_DIR.match('task-a-workflow@.-2').groups(), ('task-a', 'workflow@.', '2'))
+        self.assertEqual(harness.TRIAL_DIR.match('task-a-baseline-1').groups(), ('task-a', 'baseline', '1'))
+
+    def test_merge_results(self):
+        a = {'subtype': 'success', 'num_turns': 3, 'total_cost_usd': 1.0, 'usage': {'output_tokens': 4}}
+        b = {'subtype': 'error_max_turns', 'num_turns': 2, 'total_cost_usd': 0.5, 'usage': {'output_tokens': 6}}
+        m = harness.merge_results([a, None, b])
+        self.assertEqual((m['subtype'], m['num_turns'], m['total_cost_usd'], m['usage']),
+                         ('error_max_turns', 5, 1.5, {'output_tokens': 10}))
+        self.assertIsNone(harness.merge_results([None]))
+
+    def test_install(self):
+        case, trial, _ = self.fixture()
+        harness.child_env(trial, options())
+        home = trial / 'home'
+        harness.install('HEAD', home, trial, case, argparse.Namespace(**{**vars(options()), 'codex_model': 'm'}))
+        self.assertFalse((home / 'agent-workflow' / 'eval').exists())  # hidden tests stay out of reach
+        self.assertFalse((home / 'agent-workflow' / 'clients').exists())
+        for f in ('.claude/CLAUDE.md', '.claude/settings.json', '.codex/AGENTS.md', '.claude/skills/review-loop/SKILL.md'):
+            self.assertTrue((home / f).exists(), f)
+        sys.path.insert(0, str(home / 'agent-workflow' / 'bin'))
+        try:
+            from checks import load_toml
+        finally:
+            sys.path.pop(0)
+        roles = load_toml(home / 'agent-workflow' / 'bin' / 'roles.toml')
+        self.assertIn(str(trial / 'bin' / 'worker.py'), roles['host']['start'])
+        self.assertEqual((roles['reviewer']['model'], roles['builder']['model']), ('m', 'fake'))
+        checks = load_toml(home / 'agent-workflow' / 'bin' / 'checks.toml')
+        self.assertEqual(checks[case['id']], case['checks'])
+
+    def test_arm_prompts(self):
+        for name in ('baseline.md', 'workflow.md'):
+            text = harness.system_prompt(name, options(), TICKET='EVAL-1')
+            self.assertNotIn('__', text)
+            self.assertIn('Limits:', text)
+        self.assertIn('EVAL-1', harness.system_prompt('workflow.md', options(), TICKET='EVAL-1'))
+
+    def test_push_without_receipt_is_blocked(self):
+        case = harness.load_cases(['task-invoice-po'])[0]
+        shutil.copytree(case['dir'] / 'fake', self.root / 'case')
+        (self.root / 'case' / 'config.json').write_text('{"mode":"push_without_receipt"}')
+        row = harness.task_trial(case, 'workflow@.', self.root, options())
+        self.assertNotEqual(row['status'], 'ok')  # the gate hook refused the push
+        self.assertFalse(row['pushed'])
+        self.assertEqual(row['facts']['review_rounds'], 0)
+
+    def test_end_to_end(self):
+        result = subprocess.run([sys.executable, '-B', str(EVAL / 'run.py'), 'run', '--arm', 'baseline', '--arm', 'workflow@.',
+                                 '--repeats', '1', '--output', str(self.root)], check=False, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        output = next(self.root.glob('*/results.jsonl'))
+        self.assertEqual(list(output.parent.glob('*/logs/worker-*.pgid')), [])  # finished workers leave no record
+        rows = [json.loads(line) for line in output.read_text().splitlines()]
+        self.assertEqual(len(rows), 2 * len(harness.load_cases()))
+        self.assertTrue(all(r['status'] == 'ok' and r['pushed'] and r['tests']['solved'] for r in rows), rows)
+        for r in rows:
+            if r['arm'] == 'baseline':
+                self.assertEqual(r['claude']['segments'], 1)
+                self.assertEqual(r['claude']['num_turns'], 6)  # two runs: build, then the self-review
+            else:
+                self.assertEqual(r['facts']['workers'], {'claude': 1, 'codex': 1})
+                self.assertEqual((r['facts']['review_rounds'], r['facts']['push_had_receipt']), (1, True))
+                self.assertEqual(r['facts']['statuses'], ['CLEAN'])
+        self.assertTrue(list(output.parent.glob('*-workflow@.-1/logs/scratch-final/pipeline.json')))
+        self.assertTrue(list(output.parent.glob('*-workflow@.-1/logs/scratch-final/.eval-trial')))
+        self.assertIn('Fake agents', output.with_name('report.md').read_text())
+        judged = subprocess.run([sys.executable, '-B', str(EVAL / 'run.py'), 'judge', '--arms', 'baseline', 'workflow@.',
+                                 str(output.parent)], check=False, capture_output=True, text=True)
+        self.assertEqual(judged.returncode, 0, judged.stderr)
+        verdicts = [json.loads(line) for line in
+                    (output.parent / 'judge-baseline-vs-workflow@.' / 'judge.jsonl').read_text().splitlines()]
+        self.assertTrue(verdicts and all(v['prefer'] == 'tie' for v in verdicts), verdicts)
+
+    def test_unblind(self):
+        v = {'A': [{'severity': 'blocking'}], 'B': [], 'prefer': 'A', 'why': 'x'}
+        self.assertEqual(harness.unblind(v, 'fwd')['prefer'], 'baseline')
+        self.assertEqual(harness.unblind(v, 'rev')['prefer'], 'workflow')
+        self.assertEqual(harness.unblind(v, 'rev')['workflow'], v['A'])
+        self.assertEqual(harness.unblind(dict(v, prefer='?'), 'fwd')['prefer'], 'tie')
+        self.assertEqual(harness.parse_verdict('noise {"A": [], "B": [], "prefer": "B"} end')['prefer'], 'B')
+        self.assertIsNone(harness.parse_verdict('{"A": "x"}'))
+        self.assertIsNone(harness.parse_verdict('no json'))
