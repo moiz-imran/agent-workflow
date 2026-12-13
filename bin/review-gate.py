@@ -3,7 +3,9 @@
 
 Repos are gated by gates.toml (next to this script): those matching gate_origins, minus any it ignores.
 No arguments: the hook. It blocks
-  - a push or PR creation unless the exact code has a CLEAN review receipt;
+  - a push or PR creation unless the exact code has a CLEAN review receipt. Code that already passed
+    review passes too, and is logged as `auto:` in gate-overrides.log: a commit whose change on
+    origin/main matches a receipt's (a rebase or a port), or an ancestor of a branch tip with a receipt;
   - a full pytest run (no test file named): checks.py runs the tests that
     touch the change and CI runs the rest. PYTEST_GATE_SKIP="<user's reason>" overrides;
   - a review brief (delegate_task, t3_thread_send, or an `orca` command's --spec/--body/--prompt
@@ -23,6 +25,7 @@ wrapper or make target is not seen. The brief lines are trusted: leaving out `Fi
 non-final check.
 """
 import csv
+import hashlib
 import json
 import os
 import re
@@ -320,6 +323,42 @@ def is_release_pick(cwd):
     return all(changed_lines(patches("show", "--format=", "-U0", "--no-color", c)) in on_main for c in new)
 
 
+def patch_key(cwd, commit, tree):
+    """Hash of the change tree makes on top of origin/main, without context lines or line numbers, or None if empty.
+
+    shortcut: the same patch on a moved main can still conflict in meaning with main's new code."""
+    base = git(cwd, "merge-base", commit, "origin/main")
+    text = subprocess.run(["git", "-C", str(cwd), "diff", "-U0", "--no-color", base, tree], capture_output=True,
+                          text=True, errors="replace", check=True).stdout
+    lines = changed_lines(text)
+    return hashlib.sha256(lines.encode()).hexdigest() if lines else None
+
+
+def already_reviewed(cwd, ref, origin):
+    """Why ref, which has no receipt of its own, is code that already passed review, or None."""
+    recs = {}
+    for p in RECEIPTS.iterdir() if RECEIPTS.is_dir() else []:
+        try:
+            r = json.loads(p.read_text())
+        except (OSError, ValueError):
+            continue
+        if r.get("scope") != "slice" and origin_key(r.get("repo") or "") == origin_key(origin):
+            recs[p.name] = r
+    if not recs:
+        return None
+    commit = git(cwd, "rev-parse", f"{ref}^{{commit}}")
+    key = patch_key(cwd, commit, commit)
+    for tree, r in recs.items():
+        if key and r.get("patch") == key:
+            return f"same change as reviewed tree {tree[:12]}"
+    for line in git(cwd, "for-each-ref", "--format=%(objectname) %(tree)", "refs/heads", "refs/remotes").splitlines():
+        tip, tree = line.split()
+        if tree in recs and tip != commit and subprocess.run(
+                ["git", "-C", str(cwd), "merge-base", "--is-ancestor", commit, tip], check=False).returncode == 0:
+            return f"ancestor of reviewed tree {tree[:12]}"
+    return None
+
+
 def on_release(cwd):
     """True when HEAD is built on a release branch's own commits: a release pick, or a branch stacked on one."""
     for ref in git(cwd, "for-each-ref", "--format=%(refname)", "refs/remotes/origin/release/").split():
@@ -438,9 +477,13 @@ def receipt(ticket, scope="ticket"):
     if why:
         sys.exit(f"No receipt: {why}. Label every round full or delta and end with a CLEAN full review of this tree.")
     origin = git(os.getcwd(), "remote", "get-url", "origin")
+    try:  # lets a rebase or a port of this exact change pass the push gate later
+        patch = patch_key(os.getcwd(), "HEAD", tree)
+    except subprocess.CalledProcessError:  # no origin/main
+        patch = None
     RECEIPTS.mkdir(exist_ok=True)
     (RECEIPTS / tree).write_text(json.dumps({
-        "ticket": ticket, "repo": origin, "scope": scope, "at": time.strftime("%FT%TZ", time.gmtime())}))
+        "ticket": ticket, "repo": origin, "scope": scope, "patch": patch, "at": time.strftime("%FT%TZ", time.gmtime())}))
     print(tree)
 
 
@@ -460,6 +503,18 @@ def problem(cwd, skip, command, refs=("HEAD",)):
         pass
     missing = [(ref, tree) for ref, tree in trees if not has_receipt(tree, origin)]
     if not missing:
+        return None
+    auto = []
+    for ref, tree in missing:
+        try:
+            why = already_reviewed(cwd, ref, origin)
+        except subprocess.CalledProcessError:
+            why = None
+        auto.append((tree, why))
+    if all(why for _, why in auto):
+        with open(ROOT / "gate-overrides.log", "a") as log:
+            log.writelines(f"{time.strftime('%FT%TZ', time.gmtime())}\t{origin}\t{tree}\tauto: {why}\t{command}\n"
+                           for tree, why in auto)
         return None
     try:
         if refs == ("HEAD",) and is_release_pick(cwd):
@@ -2029,6 +2084,34 @@ def selftest():
     g("checkout", "-q", "-b", "feature", "main")
     g("commit", "-q", "--allow-empty", "-m", "feature")
     assert not on_release(r)
+    # already_reviewed: a rebased or ported change and a lower stacked branch pass, other code doesn't.
+    RECEIPTS, real_receipts = Path(tempfile.mkdtemp()), RECEIPTS
+    origin = "git@github.com:Client/app.git"
+    g("checkout", "-q", "-b", "feat", "main")
+    (r / "f.py").write_text("x = 1\n")
+    g("add", "f.py")
+    g("commit", "-q", "-m", "lower")
+    (r / "f.py").write_text("x = 1\ny = 2\n")
+    g("commit", "-q", "-am", "top")
+    top = git(r, "rev-parse", "HEAD^{tree}")
+    (RECEIPTS / top).write_text(json.dumps({"repo": origin, "scope": "ticket", "patch": patch_key(r, "HEAD", top)}))
+    assert already_reviewed(r, "HEAD~1", origin) == f"ancestor of reviewed tree {top[:12]}"
+    g("checkout", "-q", "main")
+    (r / "g.py").write_text("z = 3\n")
+    g("add", "g.py")
+    g("commit", "-q", "-m", "main moves")
+    g("update-ref", "refs/remotes/origin/main", "HEAD")
+    g("checkout", "-q", "-b", "rebased")
+    g("cherry-pick", "feat~1", "feat")
+    assert already_reviewed(r, "HEAD", origin) == f"same change as reviewed tree {top[:12]}"
+    (r / "f.py").write_text("x = 1\ny = 3\n")
+    g("commit", "-q", "-am", "edit")
+    assert already_reviewed(r, "HEAD", origin) is None
+    assert already_reviewed(r, "HEAD", "git@github.com:Client/fork.git") is None
+    (RECEIPTS / top).write_text(json.dumps({"repo": origin, "scope": "slice", "patch": "x"}))
+    assert already_reviewed(r, "feat~1", origin) is None  # a slice receipt never authorizes a push
+    shutil.rmtree(RECEIPTS)
+    RECEIPTS = real_receipts
     shutil.rmtree(r)
     # archive: files by the recorded origin, else where the ticket was archived before, else unsorted.
     SCRATCH, scratch = ROOT / "tmp", SCRATCH

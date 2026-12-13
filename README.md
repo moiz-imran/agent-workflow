@@ -61,7 +61,7 @@ Use it when the work is big enough to justify the handoffs: real decisions, seve
 | `review-gate.py` | The PreToolUse hook: blocks pushes and PR creation without a CLEAN receipt, full test-suite runs, and review briefs until `ticket.py ready` passes. Also writes receipts, the review page (`guide`) and the evidence archive. |
 | `checks.py` | Runs a repo's lint, type check and the unit tests that touch the change (from `checks.toml`), marks each failure NEW or BASELINE against the base, and writes the receipt. |
 | `round.py` | Saves a review round's snapshot, baseline diff and repair diff; verifies a later tree still matches. |
-| `ticket.py` | `status` (where the ticket is, from files rather than memory), `ready` (the gate before a review), `recurring` (findings that survive repairs, and files cited by required findings in two rounds in a row). |
+| `ticket.py` | `status` (where the ticket is, from files rather than memory), `ready` (the gate before a review), `recurring` (findings that survive repairs, and files cited by Blocking findings in two rounds in a row). |
 | `pipeline.py` | `next` decides a ticket's next phase from its scratch folder, writes the brief and prints the command that starts it, with the agent and model from `roles.toml`. `status` prints every open ticket's phase as JSON. |
 | `outcomes.py` | Appends validated per-round rows and summarises rounds, findings and human review across tickets. |
 | `usage.py` | Adds up a ticket's Claude and Codex token use from the local transcripts. `--save` appends it to `usage.csv` before the transcripts go. |
@@ -107,7 +107,7 @@ Ask your orchestrator for something real in a gated repo, for example: *"ABC-12:
 ## What the gates do and don't do
 
 - They block the literal commands `git push` and `gh pr create`, full `pytest` runs (no test file named), and review briefs that name `review-loop`, in gated repos only. They follow `cd`, `git -C` and leading `VAR=value`.
-- The push gate compares the tree of the code being pushed against a CLEAN receipt for the same repository. Commit exactly what was reviewed, or the push is blocked.
+- The push gate compares the tree of the code being pushed against a CLEAN receipt for the same repository. Commit exactly what was reviewed, or the push is blocked. Two cases pass without a new review: a rebase or port whose change on `origin/main` matches a receipt's change, and an ancestor of a branch tip that has a receipt. A receipt written before this check has no recorded change, so only the second case works for it.
 - They don't see a push or test run inside a script, alias, make target or another tool.
 - Receipts are local files under `/tmp/agent-review-receipts`. The gates keep agents honest about the process; they don't prove the review was good, and they aren't tamper-proof.
 - Each gate has an override that's logged: `REVIEW_GATE_SKIP="<reason>"` for a push, `PYTEST_GATE_SKIP="<reason>"` for a full test run, and a `Gate skip: <reason>` line in a review brief. The instructions say to use them only when you've approved.

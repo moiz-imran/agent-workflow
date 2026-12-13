@@ -235,7 +235,7 @@ def main():
     Path(f"/tmp/{TICKET}/demo-repo-failure-modes.md").write_text("- input x: malformed -> skip and log; test_x\n")
     out = tool("ticket.py", "ready", "--ticket", TICKET, "--repo", str(repo), cwd=repo)
     assert "READY" in out.stdout, out.stdout
-    # recurring: one file cited by Blocking/Should-fix lines in two rounds in a row repeats, whatever the IDs;
+    # recurring: one file cited by Blocking lines in two rounds in a row repeats, whatever the IDs;
     # a "Repeat r<n>:" decision clears it.
     sys.path.insert(0, str(BIN))
     import ticket as TK
@@ -243,6 +243,10 @@ def main():
     (rep / "x-review-ledger.md").write_text("## Round 1\n| N1 | Blocking | orderForm.ts:559 | a |\n"
                                            "## Round 2\n- M1 Blocking (orderForm.ts:12, other.ts:3)\n## Round 3\n- R1 Should-fix y\n")
     assert TK.recurring(rep) == ["orderForm.ts (findings in rounds 1 and 2)"], TK.recurring(rep)
+    (rep / "y-review-ledger.md").write_text("## Round 1\n- **S1 Should-fix** (form.ts:5) a\n"
+                                           "## Round 2\n- **S2 Should-fix** (form.ts:9) b\n- triage: S3 drop (blocking -> dropped): x (form.ts:9)\n")
+    assert TK.recurring(rep) == ["orderForm.ts (findings in rounds 1 and 2)"], TK.recurring(rep)  # Should-fix and triage don't repeat
+    (rep / "y-review-ledger.md").unlink()
     (rep / "decisions.md").write_text("Repeat r2: user chose a new helper\n")
     assert TK.recurring(rep) == [], TK.recurring(rep)
     assert TK.open_findings("## Round 1\n- **F1 Blocking** bad\n- **F2 Should-fix** meh\n"

@@ -44,8 +44,9 @@ CLOSED = re.compile(r"\b(F[\w-]*\d[\w-]*(?:\s*[/,]\s*F[\w-]*\d[\w-]*)*)\b[^.\n]{
 CLOSED_LIST = re.compile(r"^Closed:\s*(F[\w-]*\d[\w-]*(?:\s*,\s*F[\w-]*\d[\w-]*)*)", re.MULTILINE)
 CLEAN = re.compile(r"^(?:- )?(?:\*\*)?CLEAN\b", re.MULTILINE)
 ROUND = re.compile(r"^## Round (\d+)", re.MULTILINE)
-SEVERE = re.compile(r"\b(Blocking|Should-fix|CRITICAL)\b", re.IGNORECASE)
-# shortcut: a file:line cite on a Blocking/Should-fix line is the "area"; ledgers cite code that way in tables and prose.
+# Only Blocking lines mark an area for the repeat stop: Should-fix findings in one file are normal repair work.
+SEVERE = re.compile(r"\b(Blocking|CRITICAL)\b", re.IGNORECASE)
+# shortcut: a file:line cite on a Blocking line is the "area"; ledgers cite code that way in tables and prose.
 CITE = re.compile(r"([\w.-]+\.(?:py|tsx?|jsx?|sql|ya?ml|json|s?css|java|go|kt)):\d+")
 # shortcut: one cap for every repo; median ticket needs 2-8 rounds, the 38-50 round outliers burned ~36% of Codex tokens.
 ROUND_CAP = 10
@@ -227,8 +228,8 @@ def unmarked_rows(folder):
 
 
 def recurring(folder, since_clean=True):
-    """Repeats: a finding ID raised in 3 or more rounds, or a file cited by Blocking/Should-fix
-    lines in two rounds in a row. Reviewers renumber a repeat each round, so the file catches what the ID misses."""
+    """Repeats: a finding ID raised in 3 or more rounds, or a file cited by Blocking
+    lines in two rounds in a row (triage lines don't count). Reviewers renumber a repeat each round, so the file catches what the ID misses."""
     d = folder / "decisions.md"
     acked = max([0, *map(int, re.findall(r"^\s*Repeat r(\d+):", d.read_text(), re.MULTILINE))]) if d.exists() else 0
     out = []
@@ -243,7 +244,8 @@ def recurring(folder, since_clean=True):
             for f in {m[1] for m in RAISED.finditer(body)}:
                 seen.setdefault(f, []).append(n)
         out += [f"{f} (rounds {', '.join(map(str, ns))})" for f, ns in seen.items() if len(ns) >= 3]
-        cited = [(n, {f for line in body.splitlines() if SEVERE.search(line) for f in CITE.findall(line)}) for n, body in rs]
+        cited = [(n, {f for line in body.splitlines() if SEVERE.search(line) and "triage:" not in line
+                    for f in CITE.findall(line)}) for n, body in rs]
         for (n1, a), (n2, b) in itertools.pairwise(cited):
             if a & b and not CLEAN.search(dict(rs)[n1]):
                 out.append(f"{', '.join(sorted(a & b))} (findings in rounds {n1} and {n2})")
