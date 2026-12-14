@@ -26,6 +26,7 @@ a finding is closed when a later line names it with closed/resolved/fixed/withdr
 superseded/verified, and every finding before the last CLEAN round is closed. Ledgers written another way are under-counted; read the ledger then.
 """
 import argparse
+import ast
 import csv
 import itertools
 import json
@@ -36,6 +37,11 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+import round as R
 
 RAISED = re.compile(r"\*\*(F[\w-]*\d[\w-]*)\b[^*\n]*?\b(Blocking|Should-fix|CRITICAL)\b", re.IGNORECASE)
 CLOSED = re.compile(r"\b(F[\w-]*\d[\w-]*(?:\s*[/,]\s*F[\w-]*\d[\w-]*)*)\b[^.\n]{0,80}?"
@@ -50,6 +56,12 @@ SEVERE = re.compile(r"\b(Blocking|CRITICAL)\b", re.IGNORECASE)
 CITE = re.compile(r"([\w.-]+\.(?:py|tsx?|jsx?|sql|ya?ml|json|s?css|java|go|kt)):\d+")
 # shortcut: one cap for every repo; median ticket needs 2-8 rounds, the 38-50 round outliers burned ~36% of Codex tokens.
 ROUND_CAP = 10
+TRIVIAL_TEST_DOC_CAP = 15  # changed lines (added + deleted) allowed in test/doc files after CLEAN without a new round
+DOC_PATH = re.compile(r"\.(?:md|mdx|rst|txt)$", re.IGNORECASE)
+BRACE_EXTS = {".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".css", ".scss", ".go", ".rs", ".java", ".kt"}
+JS_EXTS = {".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"}
+TYPING_MODS = {"typing", "typing_extensions", "collections.abc"}
+COMMENT_LINE = re.compile(r"^\s*(?://|#)")
 
 
 def git(cwd, *a, env=None):
@@ -138,6 +150,181 @@ def code_state(folder, repo):
     if not saved or saved[max(saved)] != tree:
         problems.append(f"current code is not saved as a round (last saved: {max(saved) if saved else 'none'}); run round.py save")
     return name, tree, saved, problems
+
+
+def _is_type_checking(test):
+    return (isinstance(test, ast.Name) and test.id == "TYPE_CHECKING") or (
+        isinstance(test, ast.Attribute) and test.attr == "TYPE_CHECKING")
+
+
+def _norm_py_body(stmts, in_class=False, drop_bare_ann=False, strip_doc=False):
+    out, imports = [], []
+
+    def flush_imports():
+        if imports:
+            out.append(ast.ImportFrom(module="__imports__", names=[ast.alias(name=repr(x)) for x in sorted(imports)], level=0))
+            imports.clear()
+
+    start = 1 if (strip_doc and stmts and isinstance(stmts[0], ast.Expr)
+                  and isinstance(stmts[0].value, ast.Constant) and isinstance(stmts[0].value.value, str)) else 0
+    for s in stmts[start:]:
+        if isinstance(s, ast.Import):
+            for a in s.names:
+                if a.name.split(".")[0] not in ("typing", "typing_extensions") and a.name != "collections.abc":
+                    imports.append(("import", 0, a.name, a.asname or ""))
+            continue
+        if isinstance(s, ast.ImportFrom):
+            if not (s.level == 0 and s.module in TYPING_MODS):
+                for a in s.names:
+                    imports.append(("from", s.level, s.module or "", a.name, a.asname or ""))
+            continue
+        flush_imports()
+        if isinstance(s, ast.If) and _is_type_checking(s.test):
+            out.extend(_norm_py_body(s.orelse, in_class=in_class, drop_bare_ann=drop_bare_ann))
+            continue
+        if isinstance(s, ast.AnnAssign) and not in_class:
+            if s.value is not None:
+                out.append(ast.Assign(targets=[s.target], value=s.value))
+            elif not drop_bare_ann:
+                out.append(s)
+            continue
+        if isinstance(s, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            if not s.decorator_list:
+                s.returns = None
+                for arg in (*s.args.posonlyargs, *s.args.args, *s.args.kwonlyargs,
+                            *(a for a in (s.args.vararg, s.args.kwarg) if a)):
+                    arg.annotation = None
+            s.body = _norm_py_body(s.body, in_class=False, drop_bare_ann=True, strip_doc=True)
+        elif isinstance(s, ast.ClassDef):
+            s.body = _norm_py_body(s.body, in_class=True, drop_bare_ann=False, strip_doc=True)
+        else:
+            for attr in ("body", "orelse", "finalbody"):
+                if isinstance(getattr(s, attr, None), list):
+                    setattr(s, attr, _norm_py_body(getattr(s, attr), in_class=in_class, drop_bare_ann=drop_bare_ann))
+            for h in getattr(s, "handlers", ()) or ():
+                h.body = _norm_py_body(h.body, in_class=in_class, drop_bare_ann=drop_bare_ann)
+            for c in getattr(s, "cases", ()) or ():
+                c.body = _norm_py_body(c.body, in_class=in_class, drop_bare_ann=drop_bare_ann)
+        out.append(s)
+    flush_imports()
+    return out
+
+
+def _py_ast_key(source):
+    """Canonical Python AST ignoring formatting, comments, docstrings, import order and non-schema annotations."""
+    try:
+        mod = ast.parse(source)
+    except SyntaxError:
+        return None
+    mod.body = _norm_py_body(mod.body, in_class=False, drop_bare_ann=False, strip_doc=True)
+    return ast.dump(mod, include_attributes=False)
+
+
+def _js_norm_key(source, is_ts):
+    """Canonical JS/TS form ignoring whitespace, full-line // comments, single-line import order and TS `import type`.
+
+    shortcut: whitespace stripping assumes ASI does not change semantics; checks.py typecheck/lint still runs."""
+    out, run = [], []
+
+    def flush():
+        if run:
+            out.extend(sorted(run))
+            run.clear()
+
+    for raw in source.splitlines():
+        s = raw.strip()
+        if not s or s.startswith("//"):
+            continue
+        if is_ts and re.match(r"^import\s+type\b", s) and s.endswith((";", "'", '"')):
+            continue
+        if re.match(r"^import\b", s) and s.endswith((";", "'", '"')):
+            run.append("".join(s.split()))
+            continue
+        flush()
+        out.append("".join(s.split()))
+    flush()
+    return "".join(out)
+
+
+def _comment_only_diff(file_diff):
+    changed = [line[1:] for line in file_diff.splitlines()
+               if line[:1] in "+-" and not line.startswith(("+++ ", "--- "))]
+    non_blank = [line for line in changed if line.strip()]
+    return bool(changed) and all(COMMENT_LINE.match(line) for line in non_blank)
+
+
+def _non_behavioral(path, old_text, new_text, file_diff):
+    ext = Path(path).suffix.lower()
+    if ext in (".py", ".pyi"):
+        k1, k2 = _py_ast_key(old_text), _py_ast_key(new_text)
+        return k1 is not None and k1 == k2
+    if _comment_only_diff(file_diff):
+        return True
+    if ext in JS_EXTS:
+        return _js_norm_key(old_text, ext in (".ts", ".tsx")) == _js_norm_key(new_text, ext in (".ts", ".tsx"))
+    if ext in BRACE_EXTS:
+        return "".join(old_text.split()) == "".join(new_text.split())
+    return False
+
+
+def _git_raw(cwd, *a):
+    p = subprocess.run(["git", "-C", str(cwd), "-c", "core.quotepath=false", *a],
+                       capture_output=True, text=True, errors="replace", check=False)
+    return p.stdout if p.returncode == 0 else None
+
+
+def trivial_delta(repo, clean_tree, cur_tree):
+    """Reason cur_tree may keep clean_tree's CLEAN status without a new round, or None.
+
+    Allows only: modified existing text files, zero round.py integrity flags (no suppressions, skipped/deleted
+    tests or check-config edits), non-behavioral changes (formatting, comments, imports, non-schema Python
+    annotations) in any file, plus up to TRIVIAL_TEST_DOC_CAP changed lines in test or doc files."""
+    if not clean_tree or not cur_tree or clean_tree == cur_tree:
+        return None
+    if (_git_raw(repo, "cat-file", "-t", clean_tree) or "").strip() != "tree":
+        return None
+    if (_git_raw(repo, "cat-file", "-t", cur_tree) or "").strip() != "tree":
+        return None
+    status_out = _git_raw(repo, "diff", "--name-status", "--no-renames", clean_tree, cur_tree)
+    numstat_out = _git_raw(repo, "diff", "--numstat", "--no-renames", clean_tree, cur_tree)
+    full_diff = _git_raw(repo, "diff", "--binary", "--no-renames", clean_tree, cur_tree)
+    if status_out is None or numstat_out is None or full_diff is None:
+        return None
+    if re.search(r"^(?:old|new) mode ", full_diff, re.MULTILINE):
+        return None
+    statuses = [line.split("\t", 1) for line in status_out.splitlines() if "\t" in line]
+    if not statuses or any(st != "M" for st, _ in statuses):
+        return None
+    if R.integrity(full_diff):
+        return None
+    stats = {}
+    for line in numstat_out.splitlines():
+        parts = line.split("\t", 2)
+        if len(parts) != 3 or parts[0] == "-" or parts[1] == "-":
+            return None  # binary file
+        stats[parts[2]] = int(parts[0]) + int(parts[1])
+    non_behav, test_doc_lines = 0, 0
+    for _, path in statuses:
+        old_text = _git_raw(repo, "show", f"{clean_tree}:{path}")
+        new_text = _git_raw(repo, "show", f"{cur_tree}:{path}")
+        file_diff = _git_raw(repo, "diff", "-U0", "--no-color", clean_tree, cur_tree, "--", path)
+        if old_text is None or new_text is None or file_diff is None:
+            return None
+        if _non_behavioral(path, old_text, new_text, file_diff):
+            non_behav += 1
+            continue
+        if R.TEST_PATH.search(path) or DOC_PATH.search(path):
+            test_doc_lines += stats.get(path, TRIVIAL_TEST_DOC_CAP + 1)
+            if test_doc_lines > TRIVIAL_TEST_DOC_CAP:
+                return None
+            continue
+        return None
+    parts = []
+    if non_behav:
+        parts.append("formatting/comments/imports/annotations")
+    if test_doc_lines:
+        parts.append(f"{test_doc_lines} test/doc line{'s' if test_doc_lines != 1 else ''}")
+    return ", ".join(parts) or None
 
 
 def unrecorded_reviews(folder, repo):

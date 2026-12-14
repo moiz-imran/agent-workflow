@@ -5,7 +5,9 @@ Repos are gated by gates.toml (next to this script): those matching gate_origins
 No arguments: the hook. It blocks
   - a push or PR creation unless the exact code has a CLEAN review receipt. Code that already passed
     review passes too, and is logged as `auto:` in gate-overrides.log: a commit whose change on
-    origin/main matches a receipt's (a rebase or a port), or an ancestor of a branch tip with a receipt;
+    origin/main matches a receipt's (a rebase or a port), an ancestor of a branch tip with a receipt,
+    or a trivial post-CLEAN delta (formatting, comments, imports, non-schema Python annotations, or up
+    to 15 test/doc lines) with passing checks.py and zero integrity flags;
   - a full pytest run (no test file named): checks.py runs the tests that
     touch the change and CI runs the rest. PYTEST_GATE_SKIP="<user's reason>" overrides;
   - a review brief (delegate_task, t3_thread_send, or an `orca` command's --spec/--body/--prompt
@@ -347,7 +349,10 @@ def already_reviewed(cwd, ref, origin):
     if not recs:
         return None
     commit = git(cwd, "rev-parse", f"{ref}^{{commit}}")
-    key = patch_key(cwd, commit, commit)
+    try:
+        key = patch_key(cwd, commit, commit)
+    except subprocess.CalledProcessError:
+        key = None
     for tree, r in recs.items():
         if key and r.get("patch") == key:
             return f"same change as reviewed tree {tree[:12]}"
@@ -356,6 +361,20 @@ def already_reviewed(cwd, ref, origin):
         if tree in recs and tip != commit and subprocess.run(
                 ["git", "-C", str(cwd), "merge-base", "--is-ancestor", commit, tip], check=False).returncode == 0:
             return f"ancestor of reviewed tree {tree[:12]}"
+    cur_tree = git(cwd, "rev-parse", f"{ref}^{{tree}}")
+    repo = origin_key(origin).rsplit("/", 1)[-1]
+    import ticket as TK
+    for tree, r in sorted(recs.items(), key=lambda kv: kv[1].get("at") or "", reverse=True):
+        t = r.get("ticket")
+        if not t:
+            continue
+        folder = SCRATCH / t
+        ledger = folder / f"{repo}-review-ledger.md"
+        if ledger.exists() and TK.open_findings(ledger.read_text()):
+            continue
+        if (outcomes_clean_problem(folder, repo, tree) is None and TK.receipt_state(folder, repo, cur_tree) is None
+                and (why := TK.trivial_delta(cwd, tree, cur_tree))):
+            return f"trivial delta ({why}) from reviewed tree {tree[:12]}"
     return None
 
 
@@ -2084,18 +2103,44 @@ def selftest():
     g("checkout", "-q", "-b", "feature", "main")
     g("commit", "-q", "--allow-empty", "-m", "feature")
     assert not on_release(r)
-    # already_reviewed: a rebased or ported change and a lower stacked branch pass, other code doesn't.
+    # already_reviewed: a rebased or ported change, a lower stacked branch, and a trivial post-CLEAN delta pass; other code doesn't.
     RECEIPTS, real_receipts = Path(tempfile.mkdtemp()), RECEIPTS
+    SCRATCH, real_scratch = Path(tempfile.mkdtemp()), SCRATCH
     origin = "git@github.com:Client/app.git"
     g("checkout", "-q", "-b", "feat", "main")
     (r / "f.py").write_text("x = 1\n")
-    g("add", "f.py")
+    (r / "tests").mkdir()
+    (r / "tests" / "test_f.py").write_text("def test_f():\n    a, b = [1, 2]\n    assert a == 1\n")
+    g("add", "f.py", "tests/test_f.py")
     g("commit", "-q", "-m", "lower")
     (r / "f.py").write_text("x = 1\ny = 2\n")
     g("commit", "-q", "-am", "top")
     top = git(r, "rev-parse", "HEAD^{tree}")
-    (RECEIPTS / top).write_text(json.dumps({"repo": origin, "scope": "ticket", "patch": patch_key(r, "HEAD", top)}))
+    (RECEIPTS / top).write_text(json.dumps({"ticket": "TRIV-1", "repo": origin, "scope": "ticket", "patch": patch_key(r, "HEAD", top)}))
     assert already_reviewed(r, "HEAD~1", origin) == f"ancestor of reviewed tree {top[:12]}"
+    # Trivial post-CLEAN delta passes only with CLEAN outcomes + passing checks.py for the same ticket
+    (r / "tests" / "test_f.py").write_text("def test_f():\n    a, b = (1, 2)\n    assert a is not None\n    assert a == 1\n")
+    g("commit", "-q", "-am", "pre-commit lint fix")
+    triv_tree = git(r, "rev-parse", "HEAD^{tree}")
+    assert already_reviewed(r, "HEAD", origin) is None  # no outcomes.csv / checks receipt yet
+    tfolder = SCRATCH / "TRIV-1"
+    (tfolder / "checks").mkdir(parents=True)
+    (tfolder / "outcomes.csv").write_text(f"2026-12-14,TRIV-1,app,1,{top[:12]},0,0,0,0,0,CLEAN,,,,\n")
+    assert already_reviewed(r, "HEAD", origin) is None  # checks.py not yet run on triv_tree
+    (tfolder / "checks" / "app-result.json").write_text(json.dumps({"tree": triv_tree, "ok": True}))
+    assert already_reviewed(r, "HEAD", origin) == f"trivial delta (3 test/doc lines) from reviewed tree {top[:12]}"
+    # A later FINDINGS round blocks the trivial delta carry-over
+    with open(tfolder / "outcomes.csv", "a") as fh:
+        fh.write(f"2026-12-14,TRIV-1,app,2,{triv_tree[:12]},1,0,0,0,0,FINDINGS,,,,\n")
+    assert already_reviewed(r, "HEAD", origin) is None
+    (tfolder / "outcomes.csv").write_text(f"2026-12-14,TRIV-1,app,1,{top[:12]},0,0,0,0,0,CLEAN,,,,\n")
+    # A prod runtime edit after CLEAN is rejected even with passing checks.py
+    (r / "f.py").write_text("x = 1\ny = 3\n")
+    g("commit", "-q", "-am", "prod edit")
+    prod_tree = git(r, "rev-parse", "HEAD^{tree}")
+    (tfolder / "checks" / "app-result.json").write_text(json.dumps({"tree": prod_tree, "ok": True}))
+    assert already_reviewed(r, "HEAD", origin) is None
+    g("reset", "-q", "--hard", "HEAD~2")
     g("checkout", "-q", "main")
     (r / "g.py").write_text("z = 3\n")
     g("add", "g.py")
@@ -2108,10 +2153,11 @@ def selftest():
     g("commit", "-q", "-am", "edit")
     assert already_reviewed(r, "HEAD", origin) is None
     assert already_reviewed(r, "HEAD", "git@github.com:Client/fork.git") is None
-    (RECEIPTS / top).write_text(json.dumps({"repo": origin, "scope": "slice", "patch": "x"}))
+    (RECEIPTS / top).write_text(json.dumps({"ticket": "TRIV-1", "repo": origin, "scope": "slice", "patch": "x"}))
     assert already_reviewed(r, "feat~1", origin) is None  # a slice receipt never authorizes a push
     shutil.rmtree(RECEIPTS)
-    RECEIPTS = real_receipts
+    shutil.rmtree(SCRATCH)
+    RECEIPTS, SCRATCH = real_receipts, real_scratch
     shutil.rmtree(r)
     # archive: files by the recorded origin, else where the ticket was archived before, else unsorted.
     SCRATCH, scratch = ROOT / "tmp", SCRATCH
