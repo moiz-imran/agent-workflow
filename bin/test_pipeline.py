@@ -262,14 +262,20 @@ def main():
             cmd = P.start(Path("b.md"), "t", P.role("builder"), s2, where=f"path:{other}")
             assert f"--worktree path:{other}" in cmd, cmd
 
-            # a Minor/Nit polish after CLEAN keeps the repo done once review-gate.py wrote its receipt
+            # a trivial comment/formatting edit after CLEAN keeps the repo done once checks.py passes;
+            # a substantive edit after CLEAN needs a new receipt (or review)
             P.RECEIPTS = Path(d) / "receipts"
             P.RECEIPTS.mkdir()
             clean_checks = (folder / "checks" / "demo-repo-result.json").read_text()
             (repo / "a.py").write_text("x = 2  # nit\n")
+            comment_only = T.working_tree(repo)
+            assert phase() == (2, "not-ready"), phase()  # checks.py not yet run on comment_only
+            (folder / "checks" / "demo-repo-result.json").write_text(json.dumps({"tree": comment_only, "ok": True}))
+            assert phase() == (3, "accept"), phase()
+            (repo / "a.py").write_text("x = 20\n")
             polished = T.working_tree(repo)
             (folder / "checks" / "demo-repo-result.json").write_text(json.dumps({"tree": polished, "ok": True}))
-            assert phase() == (2, "not-ready"), phase()  # no receipt yet
+            assert phase() == (2, "not-ready"), phase()  # substantive edit: no receipt yet
             (P.RECEIPTS / polished).write_text("{}")
             assert phase() == (3, "accept"), phase()
             (repo / "a.py").write_text("x = 2\n")
@@ -327,6 +333,8 @@ def main():
             assert (c, ph, nm) == (0, "build s1", "build-sliced-repo-s1") and f"Base: {base_sha}" in bl and "Slice: s1 (1/2)" in bl, (c, ph, bl)
             ss["builders"] = {str(s_dir): "dispatch:sb1"}
             (s_dir / "a.py").write_text("x = 10\n")
+            (s_dir / "tests").mkdir()
+            (s_dir / "tests" / "test_a.py").write_text("def test_a():\n    x, y = [1, 2]\n    assert x == 1\n")
             t1 = T.working_tree(s_dir)
             (sf / "checks" / "sliced-repo-result.json").write_text(json.dumps({"tree": t1, "ok": True}))
             (sf / "sliced-repo-round-1.tree").write_text(t1)
@@ -334,16 +342,29 @@ def main():
             assert (c, ph) == (0, "review r1") and "Slice: s1 (1/2)" in rl and "Review type: full" in rl, (c, ph, rl)
             (sf / "outcomes.csv").write_text(f"2026-12-10,SLC-1,sliced-repo,1,{t1[:12]},0,0,0,0,0,CLEAN,,,,\n")
             assert P.plan("SLC-1", sf, ss, False)[:2] == (2, "slice-done s1"), P.plan("SLC-1", sf, ss, False)[:3]
-            # advance-slice refuses uncommitted changes, then succeeds once committed
+            # advance-slice refuses uncommitted changes
             (sf / "pipeline.json").write_text(json.dumps(ss))
             try:
                 P.advance_slice("SLC-1", s_dir, sf)
                 raise AssertionError("uncommitted slice should fail")
             except SystemExit as e:
                 assert "commit slice s1" in str(e), e
+            # Post-CLEAN pre-commit 2-line test fix: needs passing checks.py, then advances slice and logs auto:
+            (s_dir / "tests" / "test_a.py").write_text("def test_a():\n    x, y = (1, 2)\n    assert x is not None\n    assert x == 1\n")
+            t1_lint = T.working_tree(s_dir)
+            try:
+                P.advance_slice("SLC-1", s_dir, sf)
+                raise AssertionError("stale checks receipt should fail")
+            except SystemExit as e:
+                assert "rerun checks.py" in str(e), e
+            (sf / "checks" / "sliced-repo-result.json").write_text(json.dumps({"tree": t1_lint, "ok": True}))
+            assert P.plan("SLC-1", sf, ss, False)[:2] == (2, "slice-done s1"), P.plan("SLC-1", sf, ss, False)[:3]
             sg("add", "-A"), sg("commit", "-qm", "feat: slice s1")
             c1 = sg("rev-parse", "HEAD").stdout.strip()
+            P.OVERRIDES = Path(d) / "slice-overrides.log"
             assert P.advance_slice("SLC-1", s_dir, sf) == 0
+            assert "auto: trivial delta (3 test/doc lines)" in P.OVERRIDES.read_text()
+            assert not P.skipped(t1_lint)  # slice auto-override does not count as a push skip
             ss = P.load(sf)
             assert ss["slice_done"][str(s_dir)]["s1"] == c1 and str(s_dir) not in ss.get("builders", {}), ss
             # slice s2 uses c1 as its base

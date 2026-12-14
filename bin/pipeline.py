@@ -155,12 +155,14 @@ def last_status(folder, repo):
 
 
 def clean_now(folder, repo, state):
-    """CLEAN, and the code is still the tree that round reviewed (a later edit reopens the repo)."""
+    """CLEAN, and the code is still the tree that round reviewed (or a qualifying trivial delta with passing checks)."""
     st, n = state
     if st != "CLEAN":
         return False
     name, tree, saved, problems = T.code_state(folder, repo)
     if saved.get(n) == tree and not problems:
+        return True
+    if saved.get(n) and not T.receipt_state(folder, name, tree) and T.trivial_delta(repo, saved[n], tree):
         return True
     # A Minor/Nit polish after CLEAN keeps the repo done once review-gate.py wrote a receipt for its tree,
     # or once that tree was pushed under an approved REVIEW_GATE_SKIP (a lint fix a commit hook made).
@@ -171,8 +173,9 @@ def skipped(tree):
     """True when review-gate.py logged a push of this exact tree under an approved REVIEW_GATE_SKIP."""
     if not OVERRIDES.exists():
         return False
-    # push rows are: time, origin, tree, reason, command (pytest and review-dispatch rows have other shapes)
-    return any(len(f) == 5 and f[2] == tree for f in (line.split("\t") for line in OVERRIDES.read_text().splitlines()))
+    # push rows are: time, origin, tree, reason, command (pytest, review-dispatch and slice rows have other shapes)
+    return any(len(f) == 5 and f[2] == tree and not f[4].startswith("pipeline.py ")
+               for f in (line.split("\t") for line in OVERRIDES.read_text().splitlines()))
 
 
 def slice_state(s, repo):
@@ -207,23 +210,36 @@ def advance_slice(ticket, repo, folder=None):
         sys.exit(f"advance-slice: {repo} has no remaining slices")
     cur = rem[0]
     state = last_status(folder, repo)
+    name, cur_tree, saved, _ = T.code_state(folder, repo)
     if not clean_now(folder, repo, state):
-        sys.exit(f"advance-slice refused: {T.repo_name(repo)} slice {cur} is not CLEAN on the current tree")
+        if state[0] == "CLEAN" and saved.get(state[1]) and (why := T.trivial_delta(repo, saved[state[1]], cur_tree)):
+            sys.exit(f"advance-slice refused: {name} slice {cur} has a trivial post-CLEAN delta ({why}), "
+                     "but checks.py has not passed on the current tree; rerun checks.py")
+        sys.exit(f"advance-slice refused: {name} slice {cur} is not CLEAN on the current tree")
     if T.git(repo, "status", "--porcelain"):
         sys.exit(f"advance-slice refused: commit slice {cur} in {repo} first (working tree has uncommitted changes)")
-    _, _cur_tree, saved, _ = T.code_state(folder, repo)
     head_tree = T.git(repo, "rev-parse", "HEAD^{tree}")
+    trivial_why = None
     if state[1] in saved and head_tree != saved[state[1]]:
-        sys.exit(f"advance-slice refused: committed HEAD^{{tree}} {head_tree[:12]} != reviewed tree {saved[state[1]][:12]}")
+        trivial_why = T.trivial_delta(repo, saved[state[1]], head_tree)
+        if not trivial_why or T.receipt_state(folder, name, head_tree):
+            sys.exit(f"advance-slice refused: committed HEAD^{{tree}} {head_tree[:12]} != reviewed tree {saved[state[1]][:12]}")
     idx = all_s.index(cur)
     expected_base = done[all_s[idx - 1]] if idx > 0 else s["base"]
     if subprocess.run(["git", "-C", repo, "merge-base", "--is-ancestor", expected_base, "HEAD"],
                       check=False, capture_output=True).returncode != 0:
         sys.exit(f"advance-slice refused: HEAD does not descend from expected slice base {expected_base[:12]}")
-    ledger = folder / f"{T.repo_name(repo)}-review-ledger.md"
+    ledger = folder / f"{name}-review-ledger.md"
     if ledger.exists() and (opened := T.open_findings(ledger.read_text())):
         sys.exit("advance-slice refused: ledger still has open required findings: " + ", ".join(f for f, _ in opened))
     head_sha = T.git(repo, "rev-parse", "HEAD")
+    if trivial_why:
+        origin = T.git(repo, "remote", "get-url", "origin")
+        OVERRIDES.parent.mkdir(parents=True, exist_ok=True)
+        with open(OVERRIDES, "a") as log:
+            log.write(f"{time.strftime('%FT%TZ', time.gmtime())}\t{origin}\t{head_tree}\t"
+                      f"auto: trivial delta ({trivial_why}) from reviewed tree {saved[state[1]][:12]}\t"
+                      f"pipeline.py advance-slice {cur}\n")
     done[cur] = head_sha
     s.setdefault("slice_done", {})[repo] = done
     s.setdefault("slice_round", {})[repo] = state[1]
@@ -236,7 +252,8 @@ def advance_slice(ticket, repo, folder=None):
     else:
         nxt = f"slice {rem[1]}"
     (folder / "pipeline.json").write_text(json.dumps(s, indent=1))
-    print(f"advanced {T.repo_name(repo)}: slice {cur} committed at {head_sha[:12]}; next: {nxt}")
+    note = f" (kept CLEAN: {trivial_why})" if trivial_why else ""
+    print(f"advanced {name}: slice {cur} committed at {head_sha[:12]}{note}; next: {nxt}")
     return 0
 
 

@@ -353,6 +353,135 @@ def main():
                             check=False, capture_output=True, text=True, env={**os.environ, "HOME": str(home)})
     assert p_role.returncode == 0 and "checkout,role,provider,first_day" in p_role.stdout and ",reviewer,codex," in p_role.stdout, p_role.stdout
 
+    # trivial_delta: safe non-behavioral prod edits + <=15 test/doc lines pass; runtime/schema/integrity edits fail.
+    sys.path.insert(0, str(BIN))
+    import ticket as TK
+    td_repo = d / "trivial"
+    td_repo.mkdir()
+    sh("git", "init", "-q", cwd=td_repo)
+    (td_repo / "app.py").write_text(
+        "from typing import Any\nimport sys\nimport os\n\n"
+        "class Model:\n    age: int = 1\n\n"
+        "@route\ndef endpoint(x: int) -> int:\n    return x\n\n"
+        "def helper(x: str | None):\n    y = [1, 2]\n    return x or str(y)\n\n"
+        "def page(limit: int = 10):\n    return limit\n")
+    (td_repo / "tests").mkdir()
+    (td_repo / "tests" / "test_app.py").write_text(
+        "def test_ok():\n    a, b = [x for x in (1, 2)]\n    assert a == 1\n")
+    (td_repo / "README.md").write_text("# Doc\nline 1\n")
+    (td_repo / "ui.ts").write_text(
+        'import { b } from "./b";\nimport { a } from "./a";\n'
+        'export const x = 1;\nexport const sep = ", ";\nexport class C {\n  #retries = 3;\n}\n'
+        'export function f(a, b) {\n  return a - -b;\n}\nexport const re = /a b/g;\nexport const t = `x ${sep} y`;\n')
+    (td_repo / "style.css").write_text("#a {}\n")
+    (td_repo / "requirements.txt").write_text("fastapi==0.115.0\n")
+    (td_repo / "cfg.yaml").write_text("retries: 3\n")
+    commit(td_repo, "clean")
+    clean_tree = TK.working_tree(td_repo)
+
+    def reset_td():
+        sh("git", "checkout", "-q", "--", ".", cwd=td_repo)
+        sh("git", "clean", "-fdq", cwd=td_repo)
+
+    # Prod formatting, comment, docstring, import order, typing import removal, undecorated return & local annotations pass
+    (td_repo / "app.py").write_text(
+        '"""Module doc."""\nimport os\nimport sys\n\n'
+        "class Model:\n    age: int = 1\n\n"
+        "@route\ndef endpoint(x: int) -> int:\n    return x\n\n"
+        "def helper(x: str | None) -> str:\n    # lint fix\n    y: list[int] = [1, 2]\n    return x or str(y)\n\n"
+        "def page(limit: int = 10):\n    return limit\n")
+    assert TK.trivial_delta(td_repo, clean_tree, TK.working_tree(td_repo)) == "formatting/comments/imports/annotations"
+    reset_td()
+
+    # Prod runtime logic edit fails
+    (td_repo / "app.py").write_text((td_repo / "app.py").read_text().replace("return x or str(y)", "return str(y)"))
+    assert TK.trivial_delta(td_repo, clean_tree, TK.working_tree(td_repo)) is None
+    reset_td()
+
+    # Prod class-body AnnAssign (Pydantic/dataclass schema) fails
+    (td_repo / "app.py").write_text((td_repo / "app.py").read_text().replace("age: int = 1", "age: str = 1"))
+    assert TK.trivial_delta(td_repo, clean_tree, TK.working_tree(td_repo)) is None
+    reset_td()
+
+    # Decorated function annotation (FastAPI route) fails
+    (td_repo / "app.py").write_text((td_repo / "app.py").read_text().replace("def endpoint(x: int)", "def endpoint(x: str)"))
+    assert TK.trivial_delta(td_repo, clean_tree, TK.working_tree(td_repo)) is None
+    reset_td()
+
+    # Adding `from __future__ import annotations` fails (changes runtime annotation evaluation)
+    (td_repo / "app.py").write_text("from __future__ import annotations\n" + (td_repo / "app.py").read_text())
+    assert TK.trivial_delta(td_repo, clean_tree, TK.working_tree(td_repo)) is None
+    reset_td()
+
+    # Adding a type-ignore or lint suppression fails integrity check even in tests
+    (td_repo / "tests" / "test_app.py").write_text(
+        (td_repo / "tests" / "test_app.py").read_text().replace("assert a == 1", "assert a == 1  # type: ignore"))
+    assert TK.trivial_delta(td_repo, clean_tree, TK.working_tree(td_repo)) is None
+    reset_td()
+
+    # Tiny test fix (ruff genexpr + mypy assert is not None) passes
+    (td_repo / "tests" / "test_app.py").write_text(
+        "def test_ok():\n    a, b = (x for x in (1, 2))\n    assert a is not None\n    assert a == 1\n")
+    assert TK.trivial_delta(td_repo, clean_tree, TK.working_tree(td_repo)) == "3 test/doc lines"
+    reset_td()
+
+    # Test edit over 15 changed lines fails; deleted test fails; new file fails
+    (td_repo / "tests" / "test_app.py").write_text(
+        (td_repo / "tests" / "test_app.py").read_text() + "".join(f"    assert {i} == {i}\n" for i in range(16)))
+    assert TK.trivial_delta(td_repo, clean_tree, TK.working_tree(td_repo)) is None
+    reset_td()
+    (td_repo / "tests" / "test_app.py").write_text("x = 1\n")
+    assert TK.trivial_delta(td_repo, clean_tree, TK.working_tree(td_repo)) is None
+    reset_td()
+    (td_repo / "new.py").write_text("x = 1\n")
+    assert TK.trivial_delta(td_repo, clean_tree, TK.working_tree(td_repo)) is None
+    reset_td()
+
+    # TS reformatting passes: whitespace, line breaks and comments outside strings, regexes and template text
+    (td_repo / "ui.ts").write_text((td_repo / "ui.ts").read_text()
+                                   .replace("export class C {\n  #retries = 3;\n}", "export class C { #retries = 3; }")
+                                   .replace("return a - -b;", "return a - -b; /* note */")
+                                   .replace("t = `x ${sep} y`", "t =\n  `x ${ sep } y`"))
+    assert TK.trivial_delta(td_repo, clean_tree, TK.working_tree(td_repo)) == "formatting/comments/imports/annotations"
+    reset_td()
+
+    # TS // comment-only and YAML # comment-only edits pass; TS logic edit fails
+    (td_repo / "ui.ts").write_text("// note\n" + (td_repo / "ui.ts").read_text())
+    assert TK.trivial_delta(td_repo, clean_tree, TK.working_tree(td_repo)) == "formatting/comments/imports/annotations"
+    reset_td()
+    (td_repo / "ui.ts").write_text((td_repo / "ui.ts").read_text().replace("export const x = 1;", "export const x = 2;"))
+    assert TK.trivial_delta(td_repo, clean_tree, TK.working_tree(td_repo)) is None
+    reset_td()
+    (td_repo / "cfg.yaml").write_text("# note\n" + (td_repo / "cfg.yaml").read_text())
+    assert TK.trivial_delta(td_repo, clean_tree, TK.working_tree(td_repo)) == "formatting/comments/imports/annotations"
+    reset_td()
+
+    # Behavior changes that must not pass as trivial
+    for label, rel, old, new in [
+        ("ts string whitespace", "ui.ts", 'sep = ", "', 'sep = ","'),
+        ("ts private field", "ui.ts", "#retries = 3", "#retries = 0"),
+        ("ts return line break", "ui.ts", "return a - -b;", "return\n  a - -b;"),
+        ("ts minus minus", "ui.ts", "a - -b", "a--b"),
+        ("ts regex whitespace", "ui.ts", "/a b/g", "/ab/g"),
+        ("ts template whitespace", "ui.ts", "`x ${sep} y`", "`x ${sep}y`"),
+        ("css id selector", "style.css", "#a {}", "#b {}"),
+        ("yaml slash comment", "cfg.yaml", "retries: 3\n", "// note\nretries: 3\n"),
+        ("requirements.txt", "requirements.txt", "fastapi==0.115.0\n", "fastapi==0.110.0\nevil==1.0\n"),
+        ("undecorated param annotation", "app.py", "def page(limit: int = 10):", "def page(limit: str = 10):"),
+    ]:
+        p = td_repo / rel
+        before = p.read_text()
+        after = before.replace(old, new, 1)
+        assert after != before, label
+        p.write_text(after)
+        assert TK.trivial_delta(td_repo, clean_tree, TK.working_tree(td_repo)) is None, label
+        reset_td()
+
+    # Small doc edit passes
+    (td_repo / "README.md").write_text("# Doc\nline 1\nline 2\n")
+    assert TK.trivial_delta(td_repo, clean_tree, TK.working_tree(td_repo)) == "1 test/doc line"
+    reset_td()
+
     shutil.rmtree(d)
     shutil.rmtree(f"/tmp/{TICKET}", ignore_errors=True)
     print("ok")
