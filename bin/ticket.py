@@ -57,11 +57,12 @@ CITE = re.compile(r"([\w.-]+\.(?:py|tsx?|jsx?|sql|ya?ml|json|s?css|java|go|kt)):
 # shortcut: one cap for every repo; median ticket needs 2-8 rounds, the 38-50 round outliers burned ~36% of Codex tokens.
 ROUND_CAP = 10
 TRIVIAL_TEST_DOC_CAP = 15  # changed lines (added + deleted) allowed in test/doc files after CLEAN without a new round
-DOC_PATH = re.compile(r"\.(?:md|mdx|rst|txt)$", re.IGNORECASE)
-BRACE_EXTS = {".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".css", ".scss", ".go", ".rs", ".java", ".kt"}
-JS_EXTS = {".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"}
+DOC_PATH = re.compile(r"\.(?:md|mdx|rst)$", re.IGNORECASE)
 TYPING_MODS = {"typing", "typing_extensions", "collections.abc"}
-COMMENT_LINE = re.compile(r"^\s*(?://|#)")
+COMMENT_PREFIX = {
+    **dict.fromkeys((".sh", ".yaml", ".yml", ".toml", ".rb"), "#"),
+    **dict.fromkeys((".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".go", ".rs", ".java", ".kt"), "//"),
+}
 
 
 def git(cwd, *a, env=None):
@@ -191,9 +192,6 @@ def _norm_py_body(stmts, in_class=False, drop_bare_ann=False, strip_doc=False):
         if isinstance(s, (ast.FunctionDef, ast.AsyncFunctionDef)):
             if not s.decorator_list:
                 s.returns = None
-                for arg in (*s.args.posonlyargs, *s.args.args, *s.args.kwonlyargs,
-                            *(a for a in (s.args.vararg, s.args.kwarg) if a)):
-                    arg.annotation = None
             s.body = _norm_py_body(s.body, in_class=False, drop_bare_ann=True, strip_doc=True)
         elif isinstance(s, ast.ClassDef):
             s.body = _norm_py_body(s.body, in_class=True, drop_bare_ann=False, strip_doc=True)
@@ -211,7 +209,7 @@ def _norm_py_body(stmts, in_class=False, drop_bare_ann=False, strip_doc=False):
 
 
 def _py_ast_key(source):
-    """Canonical Python AST ignoring formatting, comments, docstrings, import order and non-schema annotations."""
+    """Canonical Python AST ignoring formatting, comments, docstrings, import order and undecorated return/local annotations."""
     try:
         mod = ast.parse(source)
     except SyntaxError:
@@ -220,37 +218,14 @@ def _py_ast_key(source):
     return ast.dump(mod, include_attributes=False)
 
 
-def _js_norm_key(source, is_ts):
-    """Canonical JS/TS form ignoring whitespace, full-line // comments, single-line import order and TS `import type`.
-
-    shortcut: whitespace stripping assumes ASI does not change semantics; checks.py typecheck/lint still runs."""
-    out, run = [], []
-
-    def flush():
-        if run:
-            out.extend(sorted(run))
-            run.clear()
-
-    for raw in source.splitlines():
-        s = raw.strip()
-        if not s or s.startswith("//"):
-            continue
-        if is_ts and re.match(r"^import\s+type\b", s) and s.endswith((";", "'", '"')):
-            continue
-        if re.match(r"^import\b", s) and s.endswith((";", "'", '"')):
-            run.append("".join(s.split()))
-            continue
-        flush()
-        out.append("".join(s.split()))
-    flush()
-    return "".join(out)
-
-
-def _comment_only_diff(file_diff):
+def _comment_only_diff(file_diff, ext):
+    prefix = COMMENT_PREFIX.get(ext)
+    if not prefix:
+        return False
     changed = [line[1:] for line in file_diff.splitlines()
                if line[:1] in "+-" and not line.startswith(("+++ ", "--- "))]
     non_blank = [line for line in changed if line.strip()]
-    return bool(changed) and all(COMMENT_LINE.match(line) for line in non_blank)
+    return bool(non_blank) and all(line.lstrip().startswith(prefix) for line in non_blank)
 
 
 def _non_behavioral(path, old_text, new_text, file_diff):
@@ -258,13 +233,7 @@ def _non_behavioral(path, old_text, new_text, file_diff):
     if ext in (".py", ".pyi"):
         k1, k2 = _py_ast_key(old_text), _py_ast_key(new_text)
         return k1 is not None and k1 == k2
-    if _comment_only_diff(file_diff):
-        return True
-    if ext in JS_EXTS:
-        return _js_norm_key(old_text, ext in (".ts", ".tsx")) == _js_norm_key(new_text, ext in (".ts", ".tsx"))
-    if ext in BRACE_EXTS:
-        return "".join(old_text.split()) == "".join(new_text.split())
-    return False
+    return _comment_only_diff(file_diff, ext)
 
 
 def _git_raw(cwd, *a):
@@ -277,8 +246,9 @@ def trivial_delta(repo, clean_tree, cur_tree):
     """Reason cur_tree may keep clean_tree's CLEAN status without a new round, or None.
 
     Allows only: modified existing text files, zero round.py integrity flags (no suppressions, skipped/deleted
-    tests or check-config edits), non-behavioral changes (formatting, comments, imports, non-schema Python
-    annotations) in any file, plus up to TRIVIAL_TEST_DOC_CAP changed lines in test or doc files."""
+    tests or check-config edits), Python AST-preserving changes (formatting, comments, docstrings, import order,
+    undecorated return and local annotations), extension-matched comment-only diffs in supported non-Python files,
+    plus up to TRIVIAL_TEST_DOC_CAP changed lines in test or doc files."""
     if not clean_tree or not cur_tree or clean_tree == cur_tree:
         return None
     if (_git_raw(repo, "cat-file", "-t", clean_tree) or "").strip() != "tree":
