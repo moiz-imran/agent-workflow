@@ -259,17 +259,17 @@ def _js_tokens(src):
 
     while i < n:
         c = src[i]
-        if c.isspace() or c == "﻿":
-            brk = brk or c in "\n\r  "
+        if c.isspace() or c == "\ufeff":
+            brk = brk or c in "\n\r\u2028\u2029"
             i += 1
         elif src.startswith("//", i):
-            while i < n and src[i] not in "\n\r  ":
+            while i < n and src[i] not in "\n\r\u2028\u2029":
                 i += 1
         elif src.startswith("/*", i):
             end = src.find("*/", i + 2)
             if end < 0:
                 return None
-            brk = brk or any(ch in src[i:end] for ch in "\n\r  ")
+            brk = brk or any(ch in src[i:end] for ch in "\n\r\u2028\u2029")
             i = end + 2
         elif c in "'\"":
             j = i + 1
