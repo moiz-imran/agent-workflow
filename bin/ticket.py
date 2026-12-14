@@ -218,6 +218,110 @@ def _py_ast_key(source):
     return ast.dump(mod, include_attributes=False)
 
 
+# shortcut: not .jsx/.tsx, where whitespace between tags renders; they keep the comment-only rule.
+JS_EXTS = {".ts", ".mts", ".cts", ".js", ".mjs", ".cjs"}
+JS_PUNCT = [">>>=", "...", "===", "!==", "**=", "<<=", ">>=", ">>>", "&&=", "||=", "??=", "=>", "==", "!=", "<=", ">=",
+            "&&", "||", "??", "?.", "++", "--", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<", ">>", "**"]  # longest first
+JS_REGEX_AFTER = {"return", "typeof", "instanceof", "in", "of", "new", "delete", "void", "throw", "case", "do",
+                  "else", "yield", "await"}
+JS_NO_BREAK_AFTER = {"return", "throw", "break", "continue", "yield", "async"}
+JS_WORD = re.compile(r"[\w$\u0080-￿]+")
+
+
+def _js_template(src, i):
+    """End of the template text that starts at src[i], and True if it stops at `${`, or None if unterminated."""
+    while i < len(src):
+        if src[i] == "\\":
+            i += 2
+        elif src[i] == "`":
+            return i + 1, False
+        elif src.startswith("${", i):
+            return i + 2, True
+        else:
+            i += 1
+    return None
+
+
+def _js_tokens(src):
+    """JS/TS tokens without whitespace and comments, or None when the scan fails.
+
+    Strings, template text and regex literals stay verbatim. A line break is kept where ASI depends on it:
+    after return/throw/break/continue/yield/async and before ++, -- and =>.
+    shortcut: `/` after `)` or `]` reads as division, so whitespace inside `if (x) /a b/` is missed; rare."""
+    out, stack, i, n, brk = [], [], 0, len(src), False
+
+    def emit(tok):
+        nonlocal brk
+        if brk and ((out and out[-1] in JS_NO_BREAK_AFTER) or tok in ("++", "--", "=>")):
+            out.append("\n")
+        out.append(tok)
+        brk = False
+
+    while i < n:
+        c = src[i]
+        if c.isspace() or c == "﻿":
+            brk = brk or c in "\n\r  "
+            i += 1
+        elif src.startswith("//", i):
+            while i < n and src[i] not in "\n\r  ":
+                i += 1
+        elif src.startswith("/*", i):
+            end = src.find("*/", i + 2)
+            if end < 0:
+                return None
+            brk = brk or any(ch in src[i:end] for ch in "\n\r  ")
+            i = end + 2
+        elif c in "'\"":
+            j = i + 1
+            while j < n and src[j] != c and src[j] not in "\n\r":
+                j += 2 if src[j] == "\\" else 1
+            if j >= n or src[j] != c:
+                return None
+            emit(src[i:j + 1])
+            i = j + 1
+        elif c == "`" or (c == "}" and stack and stack[-1] == "tpl"):
+            if c == "}":
+                stack.pop()
+            if not (r := _js_template(src, i + 1)):
+                return None
+            if r[1]:
+                stack.append("tpl")
+            emit(src[i:r[0]])
+            i = r[0]
+        elif c == "/":
+            prev = out[-1] if out else ""
+            if prev and prev not in JS_REGEX_AFTER and (prev[-1] in ")]'\"`" or JS_WORD.fullmatch(prev[-1])):
+                tok = next((p for p in JS_PUNCT if src.startswith(p, i)), "/")
+                emit(tok)
+                i += len(tok)
+                continue
+            j, cls = i + 1, False  # a regex literal; when unsure the scan reads one, which fails closed
+            while j < n and src[j] not in "\n\r" and (cls or src[j] != "/"):
+                if src[j] == "\\":
+                    j += 1
+                elif src[j] in "[]":
+                    cls = src[j] == "["
+                j += 1
+            if j >= n or src[j] != "/":
+                return None
+            m = JS_WORD.match(src, j + 1)
+            end = m.end() if m else j + 1
+            emit(src[i:end])
+            i = end
+        elif m := JS_WORD.match(src, i):
+            emit(m[0])
+            i = m.end()
+        else:
+            tok = next((p for p in JS_PUNCT if src.startswith(p, i)), c)
+            if tok == "{":
+                stack.append("{")
+            elif tok == "}" and stack:
+                stack.pop()
+            emit(tok)
+            i += len(tok)
+    return out
+
+
 def _comment_only_diff(file_diff, ext):
     prefix = COMMENT_PREFIX.get(ext)
     if not prefix:
@@ -233,6 +337,9 @@ def _non_behavioral(path, old_text, new_text, file_diff):
     if ext in (".py", ".pyi"):
         k1, k2 = _py_ast_key(old_text), _py_ast_key(new_text)
         return k1 is not None and k1 == k2
+    if ext in JS_EXTS:
+        k1, k2 = _js_tokens(old_text), _js_tokens(new_text)
+        return k1 is not None and k1 == k2
     return _comment_only_diff(file_diff, ext)
 
 
@@ -247,7 +354,8 @@ def trivial_delta(repo, clean_tree, cur_tree):
 
     Allows only: modified existing text files, zero round.py integrity flags (no suppressions, skipped/deleted
     tests or check-config edits), Python AST-preserving changes (formatting, comments, docstrings, import order,
-    undecorated return and local annotations), extension-matched comment-only diffs in supported non-Python files,
+    undecorated return and local annotations), JS/TS changes with the same tokens (whitespace and comments
+    outside strings, regexes and template text), extension-matched comment-only diffs in other supported files,
     plus up to TRIVIAL_TEST_DOC_CAP changed lines in test or doc files."""
     if not clean_tree or not cur_tree or clean_tree == cur_tree:
         return None

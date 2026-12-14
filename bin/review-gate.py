@@ -7,7 +7,8 @@ No arguments: the hook. It blocks
     review passes too, and is logged as `auto:` in gate-overrides.log: a commit whose change on
     origin/main matches a receipt's (a rebase or a port), an ancestor of a branch tip with a receipt,
     or a trivial post-CLEAN delta (Python formatting, comments, imports, and undecorated return or
-    local annotations, comment-only edits in supported non-Python files, or up to 15 test/doc lines)
+    local annotations, JS/TS whitespace and comments, comment-only edits in other supported files, or
+    up to 15 test/doc lines)
     with passing checks.py and zero integrity flags;
   - a full pytest run (no test file named): checks.py runs the tests that
     touch the change and CI runs the rest. PYTEST_GATE_SKIP="<user's reason>" overrides;

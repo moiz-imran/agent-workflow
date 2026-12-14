@@ -371,7 +371,8 @@ def main():
     (td_repo / "README.md").write_text("# Doc\nline 1\n")
     (td_repo / "ui.ts").write_text(
         'import { b } from "./b";\nimport { a } from "./a";\n'
-        'export const x = 1;\nexport const sep = ", ";\nexport class C {\n  #retries = 3;\n}\n')
+        'export const x = 1;\nexport const sep = ", ";\nexport class C {\n  #retries = 3;\n}\n'
+        'export function f(a, b) {\n  return a - -b;\n}\nexport const re = /a b/g;\nexport const t = `x ${sep} y`;\n')
     (td_repo / "style.css").write_text("#a {}\n")
     (td_repo / "requirements.txt").write_text("fastapi==0.115.0\n")
     (td_repo / "cfg.yaml").write_text("retries: 3\n")
@@ -436,6 +437,14 @@ def main():
     assert TK.trivial_delta(td_repo, clean_tree, TK.working_tree(td_repo)) is None
     reset_td()
 
+    # TS reformatting passes: whitespace, line breaks and comments outside strings, regexes and template text
+    (td_repo / "ui.ts").write_text((td_repo / "ui.ts").read_text()
+                                   .replace("export class C {\n  #retries = 3;\n}", "export class C { #retries = 3; }")
+                                   .replace("return a - -b;", "return a - -b; /* note */")
+                                   .replace("t = `x ${sep} y`", "t =\n  `x ${ sep } y`"))
+    assert TK.trivial_delta(td_repo, clean_tree, TK.working_tree(td_repo)) == "formatting/comments/imports/annotations"
+    reset_td()
+
     # TS // comment-only and YAML # comment-only edits pass; TS logic edit fails
     (td_repo / "ui.ts").write_text("// note\n" + (td_repo / "ui.ts").read_text())
     assert TK.trivial_delta(td_repo, clean_tree, TK.working_tree(td_repo)) == "formatting/comments/imports/annotations"
@@ -451,6 +460,10 @@ def main():
     for label, rel, old, new in [
         ("ts string whitespace", "ui.ts", 'sep = ", "', 'sep = ","'),
         ("ts private field", "ui.ts", "#retries = 3", "#retries = 0"),
+        ("ts return line break", "ui.ts", "return a - -b;", "return\n  a - -b;"),
+        ("ts minus minus", "ui.ts", "a - -b", "a--b"),
+        ("ts regex whitespace", "ui.ts", "/a b/g", "/ab/g"),
+        ("ts template whitespace", "ui.ts", "`x ${sep} y`", "`x ${sep}y`"),
         ("css id selector", "style.css", "#a {}", "#b {}"),
         ("yaml slash comment", "cfg.yaml", "retries: 3\n", "// note\nretries: 3\n"),
         ("requirements.txt", "requirements.txt", "fastapi==0.115.0\n", "fastapi==0.110.0\nevil==1.0\n"),
