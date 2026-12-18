@@ -32,12 +32,17 @@ Which agent takes which role is not a host matter: [`bin/roles.toml`](../bin/rol
 
 ## Example: T3 Code
 
-T3 Code starts native children on several providers, so it maps onto the three needs directly:
+T3 Code starts threads on several providers through its `t3 thread` CLI. [`adapters/t3/`](../adapters/t3/README.md) maps that onto the three needs:
 
-- **Start:** `delegate_task` with the provider, model and effort set explicitly, from the child's role in `roles.toml`. Each child is a thread you can open.
-- **Follow up:** `t3_thread_send` to the builder's thread.
-- **Finish:** T3 delivers the child's result; end the turn instead of waiting.
-- **Hooks:** add the brief-carrying tools to the Claude matcher so the review gate sees review briefs: `"matcher": "Bash|mcp__t3-code__delegate_task|mcp__t3-code__t3_thread_send"`.
+- **Select it:** add `[host]` with `name = "t3"` to `bin/roles.local.toml`. `pipeline.py next` then prints `t3 thread` lines from [`adapters/t3/host.toml`](../adapters/t3/host.toml).
+- **Projects:** T3 starts a thread only in a T3 project. Run `t3 project add <checkout>` once for each checkout.
+- **Start:** `t3 thread start <checkout> - --title "<title>" --provider <id> --model <model> --option effort=<effort> --wait --json < <brief>`. Run it as a background job.
+- **Finish:** the job exits when the worker finishes, and the host wakes you. End the turn and never poll. The JSON has `threadId`, `status`, `reply` and `error`. Exit 1 means the run failed, which is incomplete and not a result. Exit 2 means the worker waits for an answer.
+- **Follow up:** `t3 thread send <threadId> - --wait --json < <brief>`, also as a background job. Record each builder's `threadId` with `pipeline.py set --builder <threadId> --repo <checkout>`.
+- **Providers:** the manifest maps `claude` to `claudeAgent` and `codex` to `codex`. To use your own T3 provider instance, add it under `[host.providers]` in `roles.local.toml`, for example `claude = "claudeAgent_work"`.
+- **Hooks:** the `Bash` matcher already sees `t3` commands. `review-gate.py` reads the brief from the message argument or from a `- < <file>` redirect, and denies a pipe or heredoc. It also enforces `roles.toml` on `t3 thread start`, as Workflow Guard does on Orca.
+- **Sandbox:** Codex threads take their sandbox from `~/.codex/config.toml` (see the Orca section). `t3 thread start` has no per-thread sandbox flag, so a reviewer stays read-only by its brief.
+- **MCP route:** if the orchestrator uses T3's `delegate_task` and `t3_thread_send` tools instead, add them to the Claude matcher so the gate sees those briefs: `"matcher": "Bash|mcp__t3-code__delegate_task|mcp__t3-code__t3_thread_send"`.
 
 ## Example: Orca
 
@@ -49,7 +54,7 @@ Orca runs agents as supervised workers in terminals and chats, with its own `orc
 - **Workspaces:** `--worktree current` shares the dirty tree. Use `new-child` only for disjoint work. On a cross-repo ticket, each builder starts in its own repo's workspace (`--worktree path:<checkout>`, made with `orca worktree create`), never all in the orchestrator's.
 - **Finish:** Orca wakes the coordinator; end the turn and never poll.
 - **Hooks:** the `Bash` matcher already sees `orca` commands; `review-gate.py` reads a brief from `--spec`, `--body` or `--prompt` and from `--spec-file` or `--body-file`.
-- **Next step:** `pipeline.py next --ticket <ticket>` prints the `worker-start` or `send` line for the next phase, with `--task-title` and `--deps` on the previous phase's task. Run it, record the ids with the `pipeline.py set` command it prints, and end the turn. After a reviewer finishes, run the `pipeline.py record-review` command it prints.
+- **Next step:** `pipeline.py next --ticket <ticket>` prints the `worker-start` or `send` line from [`adapters/orca/host.toml`](../adapters/orca/host.toml) for the next phase, with `--task-title` and `--deps` on the previous phase's task. Run it, record the ids with the `pipeline.py set` command it prints, and end the turn. After a reviewer finishes, run the `pipeline.py record-review` command it prints.
 - **Decision gates:** when the user must decide, open a gate on the blocked task with `orca orchestration gate-create --task <id> --question "<question>" --options '["<option>", …]'`. The user answers in Orca or in chat. Close a chat answer with `gate-resolve --id <gate> --resolution "<answer>"`, and record it in `decisions.md`.
 - **Board:** move each ticket's workspace as it goes with `orca worktree set --worktree path:<checkout> --workspace-status <status>`: `in-progress` when the builder starts, `in-review` at the first review round, `completed` after the human review's `APPROVED` row. Link the ticket and PR with `orca reference add <ticket URL> <PR URL> --worktree path:<checkout>`.
 - **Earlier threads:** before you ask the user what an earlier thread decided, search it with `orca search "<words>" --scope conversation`.
@@ -66,4 +71,4 @@ Orca runs agents as supervised workers in terminals and chats, with its own `orc
 
 ## Adapting to another host
 
-Map the three needs to its features, add any tool that carries a brief to the Claude hook matcher (and teach `review-gate.py` where the brief text is, as it does for the examples above), and keep the rules from [`delegation.md`](../delegation.md): the role's agent, model and effort named explicitly, no polling, and a timeout is never a result.
+Map the three needs to its features. If the host has a shell CLI, copy `adapters/orca/host.toml` to `adapters/<host>/host.toml` and fill in its command lines. Add any tool that carries a brief to the Claude hook matcher (and teach `review-gate.py` where the brief text is, as it does for the examples above), and keep the rules from [`delegation.md`](../delegation.md): the role's agent, model and effort named explicitly, no polling, and a timeout is never a result.
