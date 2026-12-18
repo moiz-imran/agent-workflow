@@ -3,7 +3,7 @@
 
   python3 -I pipeline.py init --ticket T --base REF --repo PATH [--repo PATH …] [--related PATH …] [--small]
   python3 -I pipeline.py next --ticket T [--final]
-  python3 -I pipeline.py set  --ticket T [--builder dispatch:<id> --repo PATH] [--slices s1,s2,…] [--task <id>]
+  python3 -I pipeline.py set  --ticket T [--builder <worker id> --repo PATH] [--slices s1,s2,…] [--task <id>]
   python3 -I pipeline.py advance-slice --ticket T --repo PATH
   python3 -I pipeline.py record-review --ticket T --repo PATH --round N --verdict FILE [--triage FILE]
   python3 -I pipeline.py status [--ticket T]
@@ -21,9 +21,11 @@ record-review --triage takes the orchestrator's decision on each required findin
   [{"id": "F3", "action": "keep|downgrade|drop", "severity": "Should-fix|Minor|Nit", "evidence": "path:line", "reason": "..."}]
 The reviewer's verdict stays as written. The ledger, the status and outcomes.csv use the triaged severities.
 
-The agent, model, effort and optional host command templates come from roles.toml (plus roles.local.toml).
+The agent, model and effort come from roles.toml (plus roles.local.toml). The command lines come from
+adapters/<host>/host.toml: Orca by default, or the host that `[host] name` in roles.local.toml picks.
+Keys in that `[host]` table override the manifest's.
 
-Each repo gets its own builder, started in that repo's workspace (`--worktree path:<checkout>`).
+Each repo gets its own builder, started in that repo's workspace (Orca: `--worktree path:<checkout>`).
 Repos go one at a time in --repo order: build, review rounds, CLEAN, then the next repo's builder.
 List the repo whose contract the others consume first (backend before frontend).
 
@@ -37,6 +39,7 @@ import re
 import subprocess
 import sys
 import time
+import tomllib
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -48,22 +51,25 @@ RECEIPTS = Path("/tmp").resolve() / "agent-review-receipts"  # review-gate.py wr
 OVERRIDES = Path.home() / "agent-workflow" / "gate-overrides.log"  # review-gate.py logs each approved skip here
 
 ROLES = load_toml(HERE / "roles.toml")
-HOST = ROLES.get("host") or {}
-START_CMD = HOST.get(
-    "start",
-    'orca orchestration worker-start --environment local {agent} --worktree {where} --task-title "{title}"{dep} --spec-file {brief}',
-)
-SEND_CMD = HOST.get(
-    "send",
-    'orca orchestration send --to {builder} --subject "{subject}" --body-file {brief}',
-)
+def load_host(local):
+    """adapters/<name>/host.toml (default orca) with roles.toml's [host] keys on top."""
+    path = HERE.parent / "adapters" / local.get("name", "orca") / "host.toml"
+    if not path.exists():
+        sys.exit(f"pipeline.py: no host manifest at {path}; fix [host] name in roles.local.toml")
+    host = tomllib.loads(path.read_text())
+    return {**host, **local, "providers": {**host.get("providers", {}), **local.get("providers", {})}}
 
 
-def role(name):
-    """The worker-start flags for a role in roles.toml."""
+HOST = load_host(ROLES.get("host") or {})
+
+
+def role(name, host=HOST):
+    """The host's agent, model and effort flags for a role in roles.toml."""
     r = ROLES.get(name) or (ROLES["investigator"] if name == "planner" and "investigator" in ROLES else ROLES[name])
     # effort is optional: some agents take no effort flag.
-    return f"--agent {r['agent']} --model {r['model']}" + (f" --effort {r['effort']}" if r.get("effort") else "")
+    effort = host["effort"].format(effort=r["effort"]) if r.get("effort") else ""
+    return host["agent"].format(agent=r["agent"], provider=host["providers"].get(r["agent"], r["agent"]),
+                                model=r["model"], effort=effort)
 
 
 PLAYBOOK = "~/agent-workflow/ticket-workflow.md"
@@ -109,9 +115,11 @@ def builders(s):
     return b or ({r: s["builder"] for r in s["repos"]} if s.get("builder") else {})
 
 
-def start(p, title, agent, s, deps=True, where="current"):
-    dep = f" --deps '[\"{s['last_task']}\"]'" if deps and s.get("last_task") else ""
-    return START_CMD.format(agent=agent, where=where, title=title, dep=dep, brief=p)
+def start(p, title, agent, s, deps=True, checkout=None, host=HOST):
+    """The host's start line; checkout=None starts the worker in the orchestrator's workspace."""
+    dep = host["deps"].format(task=s["last_task"]) if deps and s.get("last_task") else ""
+    where = host["where_repo"].format(checkout=checkout) if checkout else host["where_shared"]
+    return host["start"].format(agent=agent, where=where, title=title, dep=dep, brief=p)
 
 
 def head(s, ticket, folder):
@@ -365,7 +373,7 @@ def plan(ticket, folder, s, final, write=True):
             "Follow the playbook's Repairing section (checks.py, save the repair diff, round.py save, ticket.py ready)."]
         p = brief(folder, f"repair-{name}-r{n}", lines) if write else folder / "briefs" / f"repair-{name}-r{n}.md"
         return 0, "repair", f"{name} round {n} has findings", None, [
-            SEND_CMD.format(builder=b[r], subject=f"{ticket} repair r{n}", brief=p)]
+            HOST["send"].format(worker=b[r], subject=f"{ticket} repair r{n}", brief=p)]
     if problems:
         who = f" Message {b[r]} if it has stopped" if r in b else f" Run checks.py --base {eff_base} and round.py save --round {n + 1} --base {eff_base}"
         return 2, "not-ready", f"{name}'s builder hasn't finished: " + "; ".join(problems) + "." + who, None, []
@@ -814,17 +822,18 @@ def main():
         p = brief(folder, name, out)
         agent = role("planner" if phase == "plan" else "reviewer" if phase.startswith("review") else "builder")
         is_build = phase == "build" or phase.startswith("build ")
-        where = f"path:{out[1].removeprefix('Checkout: ')}" if is_build or phase.startswith("review") else "current"
-        print(start(p, f"{a.ticket} {phase} {name.removeprefix('build-')}" if is_build else f"{a.ticket} {phase}", agent, s, where=where))
+        checkout = out[1].removeprefix("Checkout: ") if is_build or phase.startswith("review") else None
+        print(start(p, f"{a.ticket} {phase} {name.removeprefix('build-')}" if is_build else f"{a.ticket} {phase}", agent, s, checkout=checkout))
+        task = " --task <task id>" if HOST["deps"] else ""  # a host without deps has no task id to record
         if phase.startswith("review"):
             rnd = phase.split("r", 1)[1]
-            rpath = out[1].removeprefix("Checkout: ")
-            rname = T.repo_name(rpath)
-            print(f"then: python3 -I ~/agent-workflow/bin/pipeline.py set --ticket {a.ticket} --task <task id>")
-            print(f"after reviewer finishes: python3 -I ~/agent-workflow/bin/pipeline.py record-review --ticket {a.ticket} --repo {rpath} --round {rnd} --verdict {folder}/{rname}-round-{rnd}-verdict.json")
-        else:
-            print(f"then: python3 -I ~/agent-workflow/bin/pipeline.py set --ticket {a.ticket} --task <task id>"
-                  + (f" --builder dispatch:<dispatch id> --repo {out[1].removeprefix('Checkout: ')}" if is_build else ""))
+            rname = T.repo_name(checkout)
+            if task:
+                print(f"then: python3 -I ~/agent-workflow/bin/pipeline.py set --ticket {a.ticket}{task}")
+            print(f"after reviewer finishes: python3 -I ~/agent-workflow/bin/pipeline.py record-review --ticket {a.ticket} --repo {checkout} --round {rnd} --verdict {folder}/{rname}-round-{rnd}-verdict.json")
+        elif task or is_build:
+            print(f"then: python3 -I ~/agent-workflow/bin/pipeline.py set --ticket {a.ticket}{task}"
+                  + (f" --builder {HOST['worker_id']} --repo {checkout}" if is_build else ""))
     else:
         print(*out, sep="\n")
     return code

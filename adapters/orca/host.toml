@@ -1,0 +1,17 @@
+# How pipeline.py starts and messages workers on Orca. See docs/hosts.md.
+# Pick a host with `[host] name = "<folder>"` in bin/roles.local.toml. Orca is the default.
+# Any key here can be overridden in that `[host]` table.
+#
+# start and send placeholders: {agent} (the `agent` line below), {where}, {title}, {dep}, {brief},
+# {worker} and {subject}. The agent line takes {agent}, {provider}, {model} and {effort} (the `effort` line).
+name = "orca"
+start = 'orca orchestration worker-start --environment local {agent} --worktree {where} --task-title "{title}"{dep} --spec-file {brief}'
+send = 'orca orchestration send --to {worker} --subject "{subject}" --body-file {brief}'
+agent = "--agent {agent} --model {model}{effort}"
+effort = " --effort {effort}"
+where_shared = "current"            # the orchestrator's own workspace
+where_repo = "path:{checkout}"      # one repo's workspace, for builders and reviewers
+deps = " --deps '[\"{task}\"]'"     # empty when the host has no task dependencies
+worker_id = "dispatch:<dispatch id>"  # what `pipeline.py set --builder` takes, as printed
+
+[providers]  # role agent -> the host's name for it. A missing agent keeps its own name.

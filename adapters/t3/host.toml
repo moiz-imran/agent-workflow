@@ -1,0 +1,19 @@
+# How pipeline.py starts and messages workers on T3 Code, through the `t3 thread` CLI.
+# Select it with `[host] name = "t3"` in bin/roles.local.toml. Placeholders: see adapters/orca/host.toml.
+# Run each start or send line as a background job: --wait makes it exit when the worker finishes,
+# and its JSON carries threadId, status, reply and error. Exit 1 = the run failed, 2 = it waits for an answer.
+# A checkout must be in a T3 project first: `t3 project add <checkout>`.
+name = "t3"
+start = 't3 thread start {where} - --title "{title}" {agent} --wait --json < {brief}'
+send = 't3 thread send {worker} - --wait --json < {brief}'
+agent = "--provider {provider} --model {model}{effort}"
+effort = " --option effort={effort}"
+where_shared = "."
+where_repo = "{checkout}"
+deps = ""
+worker_id = "<threadId>"
+
+[providers]  # T3 provider instance ids. Point an agent at your own instance in roles.local.toml.
+claude = "claudeAgent"
+codex = "codex"
+antigravity = "antigravity"

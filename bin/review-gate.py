@@ -12,8 +12,8 @@ No arguments: the hook. It blocks
     with passing checks.py and zero integrity flags;
   - a full pytest run (no test file named): checks.py runs the tests that
     touch the change and CI runs the rest. PYTEST_GATE_SKIP="<user's reason>" overrides;
-  - a review brief (delegate_task, t3_thread_send, or an `orca` command's --spec/--body/--prompt
-    text or file, naming a review_skills entry) unless
+  - a review brief (delegate_task, t3_thread_send, an `orca` command's --spec/--body/--prompt
+    text or file, or a `t3 thread start|send` message, naming a review_skills entry) unless
     `ticket.py ready` passes for every `Checkout:` line. The brief needs `Ticket: <ticket>`,
     one `Checkout: <path>` per repo, and `Final: yes` for the final review. A
     `Gate skip: <user's reason>` line overrides.
@@ -39,6 +39,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 from fnmatch import fnmatch
 from pathlib import Path
 
@@ -272,6 +273,93 @@ def orca_briefs(command, cwd):
             except OSError:
                 out.append(None)
     return out
+
+
+# `t3 thread start [flags] <project> <message>` and `t3 thread send [flags] <thread> <message>`.
+T3_VALUE_FLAGS = {"--base-dir", "--title", "--provider", "--model", "--option", "--worktree", "--branch",
+                  "--log-level", "--completions"}
+
+
+def t3_calls(command, cwd):
+    """Yield (cwd, subcommand, {flag: [values]}, positionals, stdin file) per `t3 thread start|send`.
+
+    The stdin file is None without a `<` redirect and "" for a heredoc, which the gate can't read."""
+    for c, argv, _ in commands(command, cwd):
+        if os.path.basename(argv[0]) != "t3" or argv[1:2] != ["thread"] or argv[2:3] not in (["start"], ["send"]):
+            continue
+        flags, pos, src, i, args = {}, [], None, 0, argv[3:]
+        while i < len(args):
+            a = args[i]
+            if a.startswith("<<"):
+                src = ""
+            elif a.startswith("<"):
+                src = a[1:] or (args[i + 1] if i + 1 < len(args) else "")
+                i += 0 if a[1:] else 1
+            elif a.startswith("-") and a != "-":
+                flag, eq, value = a.partition("=")
+                if flag in T3_VALUE_FLAGS and not eq:
+                    value, i = (args[i + 1] if i + 1 < len(args) else ""), i + 1
+                flags.setdefault(flag, []).append(value)
+            else:
+                pos.append(a)
+            i += 1
+        yield c, argv[2], flags, pos, src
+
+
+def t3_briefs(command, cwd):
+    """Messages a `t3 thread start|send` command sends to an agent; None marks one the gate can't read.
+
+    `-` reads stdin, so only a `< file` redirect is readable. A pipe or heredoc is not."""
+    out = []
+    for c, _, _, pos, src in t3_calls(command, cwd):
+        if len(pos) < 2:
+            continue
+        if pos[1] != "-":
+            out.append(pos[1])
+            continue
+        try:
+            out.append(Path(c, os.path.expanduser(src)).read_text() if src else None)
+        except OSError:
+            out.append(None)
+    return out
+
+
+def t3_role_problem(command, cwd, roles=None, providers=None):
+    """Workflow Guard's roles.toml policy for `t3 thread start`: the model, effort and no Codex fast mode.
+
+    A start with no --provider, or one whose agent has no role, is left alone, as the guard does.
+    shortcut: the gate can only deny, so a missing model or effort is denied, not added."""
+    for _, sub, flags, _, _ in t3_calls(command, cwd):
+        if sub != "start" or not flags.get("--provider"):
+            continue
+        roles = _parse_roles() if roles is None else roles
+        if providers is None:
+            manifest = HERE.parent / "adapters" / "t3" / "host.toml"
+            host = tomllib.loads(manifest.read_text()) if manifest.exists() else {}
+            local = load_toml(HERE / "roles.toml").get("host") or {}
+            providers = {**host.get("providers", {}), **local.get("providers", {})}
+        provider = flags["--provider"][-1]
+        agent = next((a for a, p in providers.items() if p == provider), provider)
+        mine = [r for r in roles.values() if r["agent"] == agent]
+        if not mine:
+            continue
+        models = list(dict.fromkeys(r["model"] for r in mine))
+        m = (flags.get("--model") or [""])[-1]
+        if not m:
+            return f"Workflow guard: name the {agent} model with --model {' or '.join(models)}."
+        if m not in models:
+            return f"Workflow guard: {agent} model {m} has no role in roles.toml; use {' or '.join(models)}."
+        opts = dict(o.partition("=")[::2] for o in flags.get("--option", []))
+        if agent == "codex" and opts.get("fastMode", "").lower() == "true":
+            return "Workflow guard: Codex fast mode is off-policy."
+        use = [r for r in mine if r["model"] == m]
+        allowed = list(dict.fromkeys(e for r in use for e in [r.get("effort") or "", *r.get("efforts", [])] if e))
+        e = opts.get("effort")
+        if allowed and not e:
+            return f"Workflow guard: add --option effort={use[0].get('effort') or allowed[0]} for {m}."
+        if allowed and e not in allowed:
+            return f"Workflow guard: {agent} effort {e} isn't allowed for {m}; use {' or '.join(allowed)}."
+    return None
 
 
 def dispatch_problem(text):
@@ -597,6 +685,11 @@ def gate_reason(command, cwd):
         reasons.append(dispatch_problem(brief) if brief is not None else
                        "Review gate: this orca command sends a brief the gate can't read (stdin "
                        "or a missing file). Write it to a file and pass --spec-file/--body-file <path>.")
+    reasons.append(t3_role_problem(command, cwd))
+    for brief in t3_briefs(command, cwd):
+        reasons.append(dispatch_problem(brief) if brief is not None else
+                       "Review gate: this t3 command sends a message the gate can't read (a pipe, heredoc "
+                       "or missing file). Write it to a file and pass `- < <path>`.")
     return next((r for r in reasons if r), None)
 
 
@@ -2073,6 +2166,32 @@ def selftest():
     assert orca_briefs("orca worktree create --name r --agent codex --prompt 'Run review-loop'", "/w") == ["Run review-loop"]
     assert orca_briefs("echo orca orchestration send --body x", "/w") == []
     assert "Checkout:" in dispatch_problem(orca_briefs(f"orca orchestration worker-start --spec-file {tmp}/brief.md", "/w")[0])
+    # t3: the message is the second positional; `-` is readable only from a `< file` redirect
+    start = 't3 thread start . - --title "t r2" --model m --option effort=low --wait --json'  # no --provider: no role check
+    assert t3_briefs(f"{start} < {tmp}/brief.md", "/w") == ["Run $review-loop round 2\n"]
+    assert t3_briefs(f"cd {tmp} && ~/.t3/bin/t3 thread send mcp:x - --wait <fix.md", "/w") == ["fix F3 from round 2\n"]
+    assert t3_briefs("t3 thread start --title x . 'Run review-loop'", "/w") == ["Run review-loop"]
+    assert t3_briefs(f"cat {tmp}/brief.md | {start}", "/w") == [None]
+    assert t3_briefs(f"{start} <<EOF\nRun review-loop\nEOF", "/w") == [None]
+    assert t3_briefs(f"{start} < {tmp}/missing.md", "/w") == [None]
+    assert t3_briefs("t3 thread show mcp:x --json", "/w") == [] and t3_briefs("t3 serve", "/w") == []
+    assert "Checkout:" in gate_reason(f"{start} < {tmp}/brief.md", "/w")
+    assert "can't read" in gate_reason(f"cat {tmp}/brief.md | {start}", "/w")
+    assert gate_reason(f"t3 thread send mcp:x - < {tmp}/fix.md", "/w") is None  # a repair brief isn't a review brief
+    # t3 role policy, from a fixed roles copy so local roles can't change the checks
+    roles = {"builder": {"agent": "claude", "model": "c1", "effort": "medium", "efforts": ["high"]},
+             "reviewer": {"agent": "codex", "model": "x1", "effort": "medium"}}
+    prov = {"claude": "claudeAgent", "codex": "my-codex"}
+    rp = lambda c: t3_role_problem(c, "/w", roles, prov)
+    assert rp("t3 thread start . hi --provider claudeAgent --model c1 --option effort=high") is None
+    assert rp("t3 thread start . hi --provider=my-codex --model=x1 --option=effort=medium") is None
+    assert "has no role" in rp("t3 thread start . hi --provider claudeAgent --model c9 --option effort=high")
+    assert "isn't allowed" in rp("t3 thread start . hi --provider my-codex --model x1 --option effort=low")
+    assert "--option effort=medium" in rp("t3 thread start . hi --provider claudeAgent --model c1")
+    assert "name the codex model" in rp("t3 thread start . hi --provider my-codex")
+    assert "fast mode" in rp("t3 thread start . hi --provider my-codex --model x1 --option effort=medium --option fastMode=true")
+    assert rp("t3 thread start . hi --provider opencode --model anything") is None  # no role: left alone
+    assert rp("t3 thread start . hi") is None and rp("t3 thread send mcp:x hi --provider my-codex") is None
     assert "Checkout:" in dispatch_problem("Run $review-loop round 3 for ABC-1")
     global ROOT
     ROOT, real = Path(tempfile.mkdtemp()), ROOT  # keep the override line out of the real log

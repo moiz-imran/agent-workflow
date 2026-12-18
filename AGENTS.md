@@ -20,6 +20,7 @@ A published playbook for ticket work across Claude and Codex: an orchestrator, C
 | `bin/` | The scripts (`review-gate.py`, `checks.py`, `round.py`, `ticket.py`, `outcomes.py`, `fieldrefs.py`, `raises.py`, `corpus-diff.py`) and their config (`gates.toml`, `checks.toml`). |
 | `bin/test_tools.py`, `bin/test_fieldrefs.py` | Self-check scripts for `bin/`. |
 | `docs/` | `scratch-files.md` (scratch file formats) and `hosts.md` (Claude Code, T3 Code, Orca). |
+| `adapters/` | One folder per host. `pipeline.py` reads each one's `host.toml`. `orca/` also holds the Orca plugins and scripts. |
 | `examples/document-followers/` | One ticket worked end to end, from the first version. |
 | `eval/` | Evaluation harness (`run.py`, `reader.py`, `stats.py`, `fake_agent.py`), its tests in `eval/tests/`, and its cases in `eval/cases/`. |
 | `eval/v1/` | The first version's gate, skills and `CLAUDE.md`, pinned so eval results stay comparable. |

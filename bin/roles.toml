@@ -7,8 +7,9 @@
 #   effort  optional: its default effort, for agents that take an effort flag
 #   efforts optional: other efforts the Orca workflow guard allows for this model
 #
-# pipeline.py builds every worker command from this file. The Orca workflow guard allows only the
-# models listed here.
+# pipeline.py builds every worker command from this file and the host's adapters/<host>/host.toml.
+# Orca is the default host. Pick another with `[host] name = "t3"` in roles.local.toml.
+# The Orca workflow guard and the review gate (on `t3 thread start`) allow only the models listed here.
 # These are my choices: Claude decides and writes, Codex reads and reviews. Any mix works, but
 # give the reviewer a different model from the builder, so review doesn't share the builder's blind spots.
 

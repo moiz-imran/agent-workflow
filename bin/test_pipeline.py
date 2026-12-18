@@ -259,8 +259,15 @@ def main():
             assert (code, ph, name) == (0, "build", "build-other-repo") and f"Checkout: {other}" in lines \
                 and f"Related: {repo}" in lines and f"Checkout: {repo}" not in lines \
                 and "demo-repo already passed review" in lines[-1], lines
-            cmd = P.start(Path("b.md"), "t", P.role("builder"), s2, where=f"path:{other}")
+            cmd = P.start(Path("b.md"), "t", P.role("builder"), s2, checkout=other)
             assert f"--worktree path:{other}" in cmd, cmd
+            # the T3 manifest: provider ids, effort option, checkout as the project path, no deps
+            t3 = P.load_host({"name": "t3", "providers": {"codex": "my-codex"}})
+            r = P.ROLES["reviewer"]
+            cmd = P.start(Path("b.md"), "t", P.role("reviewer", t3), {"last_task": "x"}, checkout=other, host=t3)
+            assert cmd == (f't3 thread start {other} - --title "t" --provider my-codex --model {r["model"]}'
+                           f' --option effort={r["effort"]} --wait --json < b.md'), cmd
+            assert "--provider claudeAgent" in P.role("builder", t3)
 
             # a trivial comment/formatting edit after CLEAN keeps the repo done once checks.py passes;
             # a substantive edit after CLEAN needs a new receipt (or review)
