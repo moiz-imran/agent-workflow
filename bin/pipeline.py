@@ -77,6 +77,8 @@ REQUIRED = ("blocking", "should-fix")
 LATE_ROUND = 4  # from this round on, a new finding in code no repair touched is required only when Blocking
 # A repair this big, or one that touches a file an earlier repair changed, gets a delta review first.
 DELTA_LINES, DELTA_FILES = 50, 3
+DOCS_SWEEP = ("Before each review, list each behavior the change adds, changes or removes. Search docs, runbooks, "
+              "docstrings, comments and test names for each one, and fix every stale description in one pass. ")
 CLIENT_RULES = ("Read the client add-on (~/agent-workflow/clients/<origin owner>/review.md) and the standards and rubric "
                 "it names: the reviewer judges your code by them.")
 
@@ -333,7 +335,7 @@ def plan(ticket, folder, s, final, write=True):
             "that the ticket, spec.md, map.md and decisions.md don't state. Follow existing codebase conventions for "
             "minor reversible UI wording, labels and layout. "
             "Keep what shared helpers return to their existing callers. When the change needs new behaviour, add new code "
-            "next to the helper. " + CLIENT_RULES + " "
+            "next to the helper. " + CLIENT_RULES + " " + DOCS_SWEEP +
             f"Before the first review, write {folder}/{name}-failure-modes.md (playbook: After implementing). "
             "Before you report: checks.py run, round.py save, ticket.py ready for your checkout. "
             "Return the ready output, or NEEDS_DECISION items; never decide scope yourself."]
@@ -359,7 +361,7 @@ def plan(ticket, folder, s, final, write=True):
             f"Limit: the review stops at round {T.ROUND_CAP}. This is round {n}. Fix only the listed findings.",
             ("Fix each finding's whole kind of bug, not only the reported case. Search the change for the same pattern, "
              "input shape or edge. Fix every instance and add a test for each one. List them in the repair note, and add "
-             f"each new failure mode to {folder}/{name}-failure-modes.md."),
+             f"each new failure mode to {folder}/{name}-failure-modes.md. " + DOCS_SWEEP + "List the doc files you fixed in the repair note."),
             "Follow the playbook's Repairing section (checks.py, save the repair diff, round.py save, ticket.py ready)."]
         p = brief(folder, f"repair-{name}-r{n}", lines) if write else folder / "briefs" / f"repair-{name}-r{n}.md"
         return 0, "repair", f"{name} round {n} has findings", None, [
