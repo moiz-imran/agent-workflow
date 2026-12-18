@@ -55,7 +55,7 @@ Create each one with `orca automations create`, or in the Orca app.
 |---|---|---|---|
 | Workflow digest | weekday mornings | `python3 -I ~/agent-workflow/adapters/orca/due.py digest` | Runs `outcomes.py stats` and reads `gate-overrides.log`. Reports new findings patterns and gate overrides. Then runs `due.py digest --mark`. |
 | PR bot comments | every hour in working hours | `python3 -I ~/agent-workflow/adapters/orca/due.py pr-comments` | Runs `due.py pr-comments --list`. Reads each new bot comment or review and says which ones need a change. Posts nothing. Then runs `due.py pr-comments --mark`. |
-| Human review rows | weekday evenings | `python3 -I ~/agent-workflow/adapters/orca/due.py human-rows` | Runs `due.py human-rows --list`. Adds one `human` row per event with `outcomes.py add`, as the playbook's human review step describes. |
+| Human review rows | weekday evenings | `python3 -I ~/agent-workflow/adapters/orca/due.py human-rows` | Runs `due.py human-rows --list`. Adds one `human` row per event with `outcomes.py add`, with one `--change` per requested change from the PR's review comments, as the playbook's human review step describes. |
 
 The human-rows check needs no `--mark`. The rows it adds close it.
 `due.py` maps short repo names to long ones through `REPO_ALIASES` or `[repo_aliases]` in `bin/gates.local.toml`. Both are empty by default. Add entries to `bin/gates.local.toml` when `outcomes.csv` and GitHub name a repo differently.

@@ -196,19 +196,26 @@ def main():
     assert re.fullmatch(r"[0-9a-f]{8}", row[14]), row  # workflow version
     assert tool("outcomes.py", "add", "--ticket", TICKET, "--round", "human", "--status", "APPROVED", cwd=repo, ok=False).returncode
     human = ("outcomes.py", "add", "--ticket", TICKET, "--round", "human", "--status", "APPROVED",
-             "--human-changes", "1", "--human-bugs", "0")
+             "--human-changes", "1", "--human-bugs", "0", "--change", "Bug: retry drops the last page")
     assert tool(*human, cwd=repo, ok=False).returncode  # --pr-lines is required on a human row
+    # One --change per requested change, each "<category>: <text>".
+    assert "2 --change" in tool(*human, "--change", "naming: x", "--pr-lines", "240", cwd=repo, ok=False).stderr
+    assert tool(*human[:-2], "--change", "no category", "--pr-lines", "240", cwd=repo, ok=False).returncode
     tool(*human, "--pr-lines", "240", cwd=repo)
     row = Path(f"/tmp/{TICKET}/outcomes.csv").read_text().strip().splitlines()[-1].split(",")
     assert len(row) == 15 and row[11:14] == ["1", "0", "240"], row
+    asked = Path(f"/tmp/{TICKET}/human-changes.csv").read_text().strip().splitlines()
+    assert len(asked) == 1 and asked[0].split(",")[1:] == [TICKET, "demo-repo", "bug", "retry drops the last page"], asked
     # A human row for an archived ticket whose /tmp folder is gone keeps the archived round rows.
     gone, home = f"{TICKET}-gone", d / "home"
     shutil.rmtree(f"/tmp/{gone}", ignore_errors=True)
     (home / "agent-workflow" / "clients" / "c" / "tickets" / gone).mkdir(parents=True)
     (home / "agent-workflow" / "clients" / "c" / "tickets" / gone / "outcomes.csv").write_text(f"2026-11-01,{gone},demo-repo,1,,,,,,,CLEAN,,,,\n")
+    (home / "agent-workflow" / "clients" / "c" / "tickets" / gone / "human-changes.csv").write_text(f"2026-11-01,{gone},demo-repo,docs,old\n")
     add = [sys.executable, "-I", str(BIN / "outcomes.py"), "add", "--ticket", gone, *human[4:], "--pr-lines", "9"]
     assert subprocess.run(add, cwd=repo, check=False, capture_output=True, env={**os.environ, "HOME": str(home)}).returncode == 0
     assert [r.split(",")[3] for r in Path(f"/tmp/{gone}/outcomes.csv").read_text().splitlines()] == ["1", "human"]
+    assert [r.split(",")[3] for r in Path(f"/tmp/{gone}/human-changes.csv").read_text().splitlines()] == ["docs", "bug"]
     shutil.rmtree(f"/tmp/{gone}")
 
     # corpus-diff.py: only " 7" changes between base and the working copy.
@@ -278,7 +285,8 @@ def main():
         out = tool("ticket.py", "ready", "--ticket", TICKET, "--repo", str(repo), cwd=repo, ok=False)
         assert out.returncode == 1 and "PR #7 has 1 human CHANGES_REQUESTED" in out.stdout, out.stdout
         tool("outcomes.py", "add", "--ticket", TICKET, "--round", "human", "--status", "CHANGES_REQUESTED",
-             "--human-changes", "3", "--human-bugs", "1", "--pr-lines", "90", cwd=repo)
+             "--human-changes", "3", "--human-bugs", "1", "--pr-lines", "90",
+             "--change", "bug: a", "--change", "test: b", "--change", "naming: c", cwd=repo)
         assert "READY" in tool("ticket.py", "ready", "--ticket", TICKET, "--repo", str(repo), cwd=repo).stdout
     finally:
         os.environ["PATH"] = path

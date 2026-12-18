@@ -4,6 +4,7 @@
   python3 -I outcomes.py add --ticket T --round N --snapshot TREE --status S
         [--blocking 0 --should-fix 0 --accepted 0 --rejected 0 --regressions 0] [--repo PATH]
   python3 -I outcomes.py add --ticket T --round human --status APPROVED --human-changes 2 --human-bugs 0 --pr-lines 240
+        --change "bug: retry drops the last page" --change "naming: rename fetch_all"
   python3 -I outcomes.py stats [--since YYYY-MM-DD]
   python3 -I outcomes.py version
 
@@ -13,6 +14,8 @@ and rebuilds each client's outcomes.csv and the combined ~/agent-workflow/outcom
 reads the combined file, so in-progress tickets are included.
 Every row ends with `workflow`: a short hash of the workflow files (WORKFLOW_FILES) when it was written,
 so stats can group rounds by the workflow version that ran them. Rows before 2026-12 have none.
+A human row needs one --change "<category>: <what the reviewer asked>" per requested change. They go to
+/tmp/<ticket>/human-changes.csv (date,ticket,repo,category,change), and stats lists them.
 """
 import argparse
 import csv
@@ -51,6 +54,8 @@ def workflow_version():
     return h.hexdigest()[:8]
 
 
+CHANGES_FILE = "human-changes.csv"
+CHANGE = re.compile(r"([A-Za-z][\w-]*):\s*(\S.*)")  # "<category>: <what the reviewer asked>"
 TICKET_ID = re.compile(r"\b[A-Z][A-Z0-9]+-\d+\b")  # the id alone: side folders (ABC-1-web) count under ABC-1
 
 
@@ -69,15 +74,21 @@ def add(a):
         sys.exit("round is a number, or 'human'")
     if human and None in (a.human_changes, a.human_bugs, a.pr_lines):
         sys.exit("a human row needs --human-changes, --human-bugs and --pr-lines")
+    changes = [CHANGE.fullmatch(c.strip()) for c in a.change] if human else []
+    if not all(changes):
+        sys.exit('each --change is "<category>: <what the reviewer asked>", for example "bug: retry drops the last page"')
+    if human and len(changes) != a.human_changes:
+        sys.exit(f"--human-changes is {a.human_changes} but {len(changes)} --change values were given: one per requested change")
     n = lambda v: "" if v is None else str(v)
     row = [dt.date.today().isoformat(), a.ticket, repo_name(a.repo), a.round, a.snapshot or "",
            n(a.blocking), n(a.should_fix), n(a.accepted), n(a.rejected), n(a.regressions), a.status,
            n(a.human_changes) if human else "", n(a.human_bugs) if human else "", n(a.pr_lines) if human else "", workflow_version()]
     path = Path("/tmp") / a.ticket / "outcomes.csv"
     path.parent.mkdir(parents=True, exist_ok=True)
-    archived = sorted((Path.home() / "agent-workflow" / "clients").glob(f"*/tickets/{a.ticket}/outcomes.csv"))
-    if not path.exists() and archived:  # scratch folder gone: archive would copy a one-row file over the old rows
-        shutil.copy(archived[0], path)
+    for name in ("outcomes.csv", CHANGES_FILE):
+        archived = sorted((Path.home() / "agent-workflow" / "clients").glob(f"*/tickets/{a.ticket}/{name}"))
+        if not (path.parent / name).exists() and archived:  # scratch folder gone: archive would copy a one-row file over the old rows
+            shutil.copy(archived[0], path.parent / name)
     if not human and path.exists():
         with open(path) as f:
             taken = {(r[2], r[3]) for r in csv.reader(f) if len(r) > 3}
@@ -87,6 +98,10 @@ def add(a):
     with open(path, "a", newline="") as f:
         csv.writer(f).writerow(row)
     print(",".join(row), "->", path)
+    if changes:
+        with open(path.parent / CHANGES_FILE, "a", newline="") as f:
+            csv.writer(f).writerows([row[0], a.ticket, row[2], m[1].lower(), m[2]] for m in changes)
+        print(f"{len(changes)} requested changes -> {path.parent / CHANGES_FILE}")
 
 
 CODEX_DB = Path.home() / ".codex" / "state_5.sqlite"
@@ -157,6 +172,12 @@ def stats(a):
     for v, (ts, n, reg, bugs) in sorted(by_wf.items()):
         print(f"| {v} | {len(ts)} | {n} | {reg} | {bugs} |")
     print("\nA human row carries the version current at the human review, not the one that built the code.")
+    asked = [r for f in sorted(COMBINED.parent.glob(f"clients/*/tickets/*/{CHANGES_FILE}")) for r in csv.reader(f.open())
+             if len(r) == 5 and r[0] >= a.since]
+    if asked:
+        print("\n| Category | Ticket | Repo | Human-requested change |\n|---|---|---|---|")
+        for d, t, repo, cat, text in sorted(asked, key=lambda r: (r[3], r[1])):
+            print(f"| {cat} | {t} | {repo} | {text.replace('|', '/')} |")
 
 
 def main():
@@ -170,6 +191,7 @@ def main():
     p.add_argument("--repo", default=".")
     for k in ("blocking", "should-fix", "accepted", "rejected", "regressions", "human-changes", "human-bugs", "pr-lines"):
         p.add_argument(f"--{k}", type=int)
+    p.add_argument("--change", action="append", default=[], help='"<category>: <what the reviewer asked>", once per change')
     sub.add_parser("version")
     s = sub.add_parser("stats")
     s.add_argument("--since", default=(dt.date.today() - dt.timedelta(days=7)).isoformat())
