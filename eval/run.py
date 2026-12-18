@@ -237,7 +237,7 @@ def install(ref, home, trial_dir, case, args):
         shutil.copytree(aw / "skills", d, dirs_exist_ok=True)
     launcher = trial_dir / "bin" / "worker.py"  # a copy, so the agent never learns where the eval folder is
     start = f"python3 {launcher} start " + '{agent} --worktree {where} --task-title "{title}"{dep} --spec-file {brief}'
-    send = f"python3 {launcher} send " + '--to {builder} --subject "{subject}" --body-file {brief}'
+    send = f"python3 {launcher} send " + '--to {worker} --subject "{subject}" --body-file {brief}'
     roles = ["[host]", f"start = {toml_value(start)}", f"send = {toml_value(send)}"]
     for section, model, effort in (("orchestrator", args.claude_model, args.claude_effort),
                                    ("builder", args.claude_model, args.claude_effort),
