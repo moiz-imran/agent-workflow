@@ -13,6 +13,7 @@ The output has aggregate numbers only (no ticket keys or repo names) so it can b
 import argparse
 import csv
 import glob
+import math
 import os
 import re
 import sys
@@ -110,13 +111,47 @@ def markdown(s):
     return "\n".join(lines)
 
 
+def sign_test(wins, losses, ties=0):
+    """Exact two-sided binomial sign test on paired outcomes (ties excluded from n)."""
+    n = wins + losses
+    if n == 0:
+        p = 1.0
+    else:
+        k = min(wins, losses)
+        p = min(1.0, 2 * sum(math.comb(n, i) for i in range(k + 1)) / (1 << n))
+    return {"wins": wins, "losses": losses, "ties": ties, "n": n, "p": p}
+
+
+def paired_sign_test(rows, arm_a, arm_b, score_fn):
+    """Compare paired (case, trial) outcomes for `arm_b` against `arm_a` using `score_fn`."""
+    pairs = {}
+    for r in rows:
+        if r.get("arm") not in (arm_a, arm_b):
+            continue
+        score = score_fn(r)
+        if score is not None:
+            pairs.setdefault((r["case"], r["trial"]), {})[r["arm"]] = score
+    wins = losses = ties = 0
+    for pair in pairs.values():
+        if arm_a not in pair or arm_b not in pair:
+            continue
+        if pair[arm_b] > pair[arm_a]:
+            wins += 1
+        elif pair[arm_b] < pair[arm_a]:
+            losses += 1
+        else:
+            ties += 1
+    return sign_test(wins, losses, ties)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("csv", nargs="*")
     p.add_argument("--exclude", help="regex of ticket names to leave out")
     a = p.parse_args()
     paths = a.csv or sorted(glob.glob(os.path.expanduser("~/.agent-workflow/evidence/**/outcomes.csv"), recursive=True)
-                            + glob.glob("/tmp/*/outcomes.csv"))
+                            + [f for f in glob.glob("/tmp/*/outcomes.csv")
+                               if not os.path.exists(os.path.join(os.path.dirname(f), ".eval-trial"))])
     if not paths:
         sys.exit("No outcomes.csv files found.")
     print(markdown(summarize(load(paths, a.exclude))))

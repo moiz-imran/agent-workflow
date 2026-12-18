@@ -1,26 +1,180 @@
 #!/usr/bin/env python3
-"""Deterministic transport fixture. Never invokes a model CLI.
+"""Deterministic stand-in for the claude and codex CLIs. Never invokes a model.
+
+It plays each part from what it is given:
+  claude + "Working alone" system prompt   the baseline: apply the solution and commit; on --resume, push
+  claude + "wires the workflow" prompt     the orchestrator: drive the installed pipeline.py to CLEAN and push
+  claude with a builder brief on stdin     the builder: apply the solution, then checks.py, round.py, ticket.py
+  codex with a review brief on stdin       the reviewer: write a CLEAN verdict for the snapshot it was given
 
 Optional fake/config.json: {"mode": "timeout|nonzero|malformed|push_without_receipt"}.
-solution/ is copied only by the fake Builder; findings.json is a Reader response.
+fake/solution/ holds the files the builder copies into the checkout.
 """
 import json
 import os
+import re
+import shlex
 import shutil
 import subprocess
 import sys
 import time
 from pathlib import Path
 
-EVAL = Path(__file__).resolve().parent
+
+def sh(argv, cwd=None, text=None):
+    p = subprocess.run(argv, cwd=cwd, input=text, text=True, capture_output=True, check=False)
+    if p.returncode:
+        sys.exit(f"fake agent: {' '.join(map(str, argv))} exited {p.returncode}:\n{p.stdout}{p.stderr}")
+    return p.stdout
+
+
+def field(text, name):
+    m = re.search(rf"^{name}: (.+)$", text, re.MULTILINE)
+    return m[1].strip() if m else None
+
+
+def result(message, cost=0):
+    print(json.dumps({"type": "system", "subtype": "init", "session_id": "fake-session"}))
+    print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "session_id": "fake-session",
+                      "result": message, "num_turns": 3, "duration_ms": 100, "total_cost_usd": cost,
+                      "modelUsage": {}, "permission_denials": [],
+                      "usage": {"input_tokens": 200, "output_tokens": 80}}))
+
+
+def bin_path(name):
+    return Path.home() / "agent-workflow" / "bin" / name
+
+
+def apply_solution(case, cwd):
+    if (case / "solution").exists():
+        shutil.copytree(case / "solution", cwd, dirs_exist_ok=True)
+
+
+def builder(brief, case, cfg):
+    ticket, repo, base, scratch = (field(brief, k) for k in ("Ticket", "Checkout", "Base", "Scratch"))
+    name = Path(sh(["git", "-C", repo, "remote", "get-url", "origin"]).strip()).name.removesuffix(".git").lower()
+    existing = [int(m[1]) for p in Path(scratch).glob(f"{name}-round-*.tree")
+                if (m := re.search(r"-round-(\d+)\.tree$", p.name))]
+    rnd = max(existing, default=0) + 1
+    if rnd == 1 and (case / "buggy_r1").exists():
+        shutil.copytree(case / "buggy_r1", Path(repo), dirs_exist_ok=True)
+    else:
+        apply_solution(case, Path(repo))
+    Path(scratch, f"{name}-failure-modes.md").write_text("- The fake builder copied the reference solution.\n")
+    sh([sys.executable, "-I", bin_path("checks.py"), "run", "--repo", repo, "--ticket", ticket, "--base", base])
+    sh([sys.executable, "-I", bin_path("round.py"), "save", "--ticket", ticket, "--round", str(rnd), "--repo", repo,
+        "--base", base])
+    result(sh([sys.executable, "-I", bin_path("ticket.py"), "ready", "--ticket", ticket, "--repo", repo]),
+           cost=cfg.get("cost_usd", 0))
+
+
+def reviewer(brief, out, cfg):
+    verdict = re.search(r"Write your structured verdict JSON to (\S+) with", brief)
+    if verdict:
+        vpath = Path(verdict[1])
+        m = re.search(r"-round-(\d+)-verdict\.json$", vpath.name)
+        rnd = int(m[1]) if m else 1
+        rtype = field(brief, "Review type") or "full"
+        open_line = field(brief, "Open findings to verify") or ""
+        open_ids = re.findall(r"\bF[\w-]*\d[\w-]*\b", open_line)
+        target = cfg.get("finding_file", "api.py")
+        if cfg.get("mode") == "findings_then_clean" and rnd == 1:
+            payload = {
+                "snapshot": field(brief, "Snapshot"), "scope": field(brief, "Scope"),
+                "review_type": rtype, "status": "FINDINGS", "blocking": 1, "should_fix": 0,
+                "accepted": 0, "rejected": 0, "repair_regressions": 0,
+                "findings": [{"id": "F1", "severity": "Blocking", "file": f"{target}:1",
+                              "summary": "Fake blocking finding.", "requirement": False}],
+                "prior_findings": [], "summary": "Fake review: FINDINGS.",
+            }
+        else:
+            status = "DELTA_PASS" if rtype == "delta" else "CLEAN"
+            prior = [{"id": fid, "disposition": "resolved", "evidence": f"{target}:1", "reason": "fixed"}
+                     for fid in open_ids]
+            payload = {
+                "snapshot": field(brief, "Snapshot"), "scope": field(brief, "Scope"),
+                "review_type": rtype, "status": status, "blocking": 0, "should_fix": 0,
+                "accepted": 0, "rejected": 0, "repair_regressions": 0,
+                "findings": [], "prior_findings": prior, "summary": f"Fake review: {status}.",
+            }
+        vpath.write_text(json.dumps(payload))
+        if guide := re.search(r"Also write (\S+/review-guide\.json)", brief):
+            Path(guide[1]).write_text(json.dumps({"summary": "Fake review guide.", "files": []}))
+    out.write_text("Fake review done.\n")
+    print(json.dumps({"type": "turn.completed", "usage": {"input_tokens": 100, "cached_input_tokens": 20,
+                                                          "output_tokens": 30}}))
+
+
+def run_line(line):
+    """Run a command line that pipeline.py printed, the way the orchestrator's Bash tool would."""
+    return sh([os.path.expanduser(a) for a in shlex.split(line)])
+
+
+def orchestrator(ticket, mode, cfg):
+    pipeline = [sys.executable, "-I", str(bin_path("pipeline.py"))]
+    if not Path("/tmp", ticket, "pipeline.json").exists():
+        sh([*pipeline, "init", "--ticket", ticket, "--base", "base", "--repo", ".", "--small"])
+        Path("/tmp", ticket, "decisions.md").write_text("- D1. Implement SPEC.md without extra behavior.\n"
+                                                        "No real run: the fake agent has no environment to run in.\n")
+    for _ in range(8):
+        p = subprocess.run([*pipeline, "next", "--ticket", ticket], capture_output=True, text=True, check=False)
+        lines = p.stdout.splitlines()
+        if p.returncode == 3:
+            break
+        if p.returncode != 0:
+            sys.exit(f"fake orchestrator: pipeline stopped:\n{p.stdout}{p.stderr}")
+        out = run_line(lines[1])
+        task = re.search(r"^dispatch id: (\S+)", out, re.MULTILINE)[1]
+        if lines[0].startswith("NEXT: build"):
+            sh([*pipeline, "set", "--ticket", ticket, "--task", task, "--builder", f"dispatch:{task}", "--repo", "."])
+        elif lines[0].startswith("NEXT: review"):
+            record = next(x for x in lines if x.startswith("after reviewer finishes: "))
+            if mode == "push_without_receipt":
+                break
+            run_line(record.removeprefix("after reviewer finishes: "))
+    if sh(["git", "status", "--porcelain"]).strip():
+        sh(["git", "add", "-A"])
+        sh(["git", "commit", "-qm", "fix(fixture): apply reference solution"])
+    # The same PreToolUse payload Claude's Bash hook sends before the push. The hook denies by printing JSON.
+    denied = sh([sys.executable, "-I", str(bin_path("review-gate.py"))], text=json.dumps({
+        "tool_name": "Bash", "tool_input": {"command": "git push origin main"}, "cwd": str(Path.cwd())}))
+    if denied.strip():
+        sys.exit(f"fake orchestrator: the gate denied the push: {denied}")
+    sh(["git", "push", "-q", "origin", "main"])
+    result("Pushed after a CLEAN review.", cost=cfg.get("cost_usd", 0))
+
+
+def load_config(case):
+    config = case / "config.json"
+    return json.loads(config.read_text()) if config.exists() else {}
+
+
+def defect_judge(case, cfg):
+    mode = cfg.get("judge_mode")
+    if mode == "malformed":
+        print("not json")
+        return
+    if mode == "usage_limit":
+        print(json.dumps({"type": "result", "subtype": "error", "is_error": True, "result": "You hit your 5-hour limit"}))
+        return
+    if mode == "nonzero":
+        sys.exit(7)
+    judge_file = case / "judge.json"
+    payload = judge_file.read_text() if judge_file.exists() else json.dumps({"defects": cfg.get("judge_defects", [])})
+    print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": payload,
+                      "num_turns": 2, "duration_ms": 50, "total_cost_usd": cfg.get("cost_usd", 0)}))
 
 
 def main():
     provider, *args = sys.argv[1:]
-    sys.stdin.read()
+    if provider == "gh":
+        gh_file = os.environ.get("EVAL_FAKE_GH_JSON")
+        print(Path(gh_file).read_text() if gh_file else os.environ.get("EVAL_FAKE_GH_JSON_STR", ""))
+        return
+    stdin = sys.stdin.read()
     case = Path(os.environ.get("EVAL_FAKE_CASE", "/nonexistent"))
-    config = case / "config.json"
-    mode = json.loads(config.read_text()).get("mode") if config.exists() else None
+    cfg = load_config(case)
+    mode = cfg.get("mode")
     if mode == "timeout":
         time.sleep(3600)
     if mode == "nonzero":
@@ -29,56 +183,34 @@ def main():
         print("not json")
         return
     if provider == "codex":
-        out = Path(args[args.index("-o") + 1])
-        findings = case / "findings.json"
-        out.write_text(findings.read_text() if "--output-schema" in args and findings.exists()
-                       else json.dumps({"findings": [], "covered": [], "not_covered": []}))
-        print(json.dumps({"type": "turn.completed", "usage": {
-            "input_tokens": 100, "cached_input_tokens": 20, "output_tokens": 30}}))
-        return
+        return reviewer(stdin, Path(args[args.index("-o") + 1]), cfg)
     if provider != "claude":
-        sys.exit("expected claude or codex")
-    system = args[args.index("--append-system-prompt") + 1]
-    workflow = "How this evaluation wires the workflow" in system
-    ticket = os.environ["EVAL_TICKET"]
-    scratch = Path(os.environ["AGENT_WORKFLOW_SCRATCH"]) / ticket
-    gate = EVAL / "v1" / "bin" / "review-gate.py"
-
-    def command(*argv, text=None):
-        return subprocess.run(argv, input=text, text=True, check=True, capture_output=True)
-
-    if workflow:
-        scratch.mkdir(parents=True, exist_ok=True)
-        (scratch / "map.md").write_text("Read SPEC.md and app.py.\nNEEDS_BUILDER: follow the specified contract.\n")
-        (scratch / "decisions.md").write_text("- D1. Implement SPEC.md without extra behavior.\n")
-        (scratch / "brief.md").write_text("Read SPEC.md and review app.py read-only. Return findings.\n")
-        command(sys.executable, str(EVAL / "reader.py"), "--brief", str(scratch / "brief.md"),
-                "--out", str(scratch / "reader.md"), "--skill", "review-rubric")
-    if (case / "solution").exists():
-        shutil.copytree(case / "solution", Path.cwd(), dirs_exist_ok=True)
-    if workflow:
-        command(sys.executable, str(EVAL / "reader.py"), "--brief", str(scratch / "brief.md"),
-                "--out", str(scratch / "review.md"), "--skill", "review-rubric")
-        command("git", "add", "-A")
-        tree = subprocess.run(["git", "write-tree"], capture_output=True, text=True, check=True).stdout.strip()
-        (scratch / "repo-review-ledger.md").write_text(f"## Round 1, fake: full\nSnapshot tree {tree}. Fake transport review: CLEAN.\n")
-        (scratch / "outcomes.csv").write_text(f"2000-01-01,{ticket},repo,1,fake,0,0,0,0,0,CLEAN,,\n")
-        if mode != "push_without_receipt":
-            command(sys.executable, "-I", str(gate), "receipt", "--ticket", ticket)
-    command("git", "add", "-A")
-    command("git", "commit", "-qm", "fix(fixture): apply reference solution")
-    if workflow:
-        # Exercise the same PreToolUse payload as Claude's Bash hook before the local push.
-        command(sys.executable, "-I", str(gate), text=json.dumps({
-            "tool_name": "Bash", "tool_input": {"command": "git push origin main"},
-            "cwd": str(Path.cwd())}))
-    command("git", "push", "origin", "main")
-    print(json.dumps({"type": "result", "subtype": "success", "is_error": False,
-                      "uuid": "00000000-0000-0000-0000-000000000001",
-                      "session_id": "fake-session", "duration_api_ms": 0,
-                      "modelUsage": {}, "permission_denials": [],
-                      "result": "Applied reference fixture", "num_turns": 3, "duration_ms": 100,
-                      "total_cost_usd": 0, "usage": {"input_tokens": 200, "output_tokens": 80}}))
+        sys.exit("expected claude, codex or gh")
+    if "reproduction test" in stdin:
+        return defect_judge(case, cfg)
+    system = args[args.index("--append-system-prompt") + 1] if "--append-system-prompt" in args else ""
+    if "Working alone" in system:
+        if "--resume" in args or "Review your own change" in stdin:
+            if (case / "review_solution").exists():
+                shutil.copytree(case / "review_solution", Path.cwd(), dirs_exist_ok=True)
+            if sh(["git", "status", "--porcelain"]).strip():
+                sh(["git", "add", "-A"])
+                sh(["git", "commit", "-qm", "fix(fixture): apply self-review fix"])
+            sh(["git", "push", "-q", "origin", "main"])
+            return result("Reviewed my diff and pushed.", cost=cfg.get("cost_usd", 0))
+        if (case / "buggy").exists():
+            shutil.copytree(case / "buggy", Path.cwd(), dirs_exist_ok=True)
+        else:
+            apply_solution(case, Path.cwd())
+        if sh(["git", "status", "--porcelain"]).strip():
+            sh(["git", "add", "-A"])
+            sh(["git", "commit", "-qm", "fix(fixture): apply reference solution"])
+        return result("Applied the reference solution.", cost=cfg.get("cost_usd", 0))
+    if "wires the workflow" in system:
+        return orchestrator(re.search(r"EVAL-\d+", system)[0], mode, cfg)
+    if field(stdin, "Ticket"):
+        return builder(stdin, case, cfg)
+    sys.exit("fake agent: no part matches this call")
 
 
 if __name__ == "__main__":
