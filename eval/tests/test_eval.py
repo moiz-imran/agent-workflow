@@ -3,6 +3,7 @@ import argparse
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -261,6 +262,8 @@ class EvalTests(unittest.TestCase):
         self.assertEqual((roles['reviewer']['model'], roles['builder']['model']), ('m', 'fake'))
         checks = load_toml(home / 'agent-workflow' / 'bin' / 'checks.toml')
         self.assertEqual(checks[case['id']], case['checks'])
+        ticket = load_toml(home / 'agent-workflow' / 'bin' / 'gates.toml')['ticket']  # archive() leaves real tickets alone
+        self.assertTrue(re.match(ticket, 'EVAL-12') and not re.match(ticket, 'PROJ-123'), ticket)
 
     def test_arm_prompts(self):
         for name in ('baseline.md', 'workflow.md'):

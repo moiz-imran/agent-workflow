@@ -249,6 +249,8 @@ def install(ref, home, trial_dir, case, args):
     checks = case.get("checks") or {}
     (aw / "bin" / "checks.local.toml").write_text(
         "\n".join([f"[{case['id']}]", *(f"{k} = {toml_value(v)}" for k, v in checks.items())]) + "\n")
+    # The gate's archive() scans the real /tmp: match only trial folders, which carry .eval-trial and are skipped.
+    (aw / "bin" / "gates.local.toml").write_text("ticket = " + toml_value(r"^EVAL-\d+$") + "\n")
     return sha
 
 
