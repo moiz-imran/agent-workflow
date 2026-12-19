@@ -81,11 +81,19 @@ def state(cwd):
     return git("rev-parse", "HEAD") + git("status", "--porcelain")
 
 
+def child_env(env, trial):
+    """env plus the trial's Claude token: run.py writes it to <trial>/home because Claude Code's Bash drops it."""
+    tok = trial / "home" / "claude-token"
+    if env.get("CLAUDE_CODE_OAUTH_TOKEN") or not tok.exists():
+        return dict(env)
+    return {**env, "CLAUDE_CODE_OAUTH_TOKEN": tok.read_text().strip()}
+
+
 def run(argv, cwd, brief, logs, n):
     start = time.time()
     with open(logs / f"worker-{n}.jsonl", "w") as out, open(logs / f"worker-{n}.err", "w") as err:
         p = subprocess.Popen(argv, cwd=cwd, stdin=subprocess.PIPE, stdout=out, stderr=err, text=True,
-                             start_new_session=True)
+                             start_new_session=True, env=child_env(os.environ, Path(__file__).resolve().parents[1]))
         # Its own session escapes the trial's process group, so the harness sweeps it by this id.
         (logs / f"worker-{n}.pgid").write_text(str(p.pid))
         try:

@@ -267,6 +267,12 @@ def child_env(trial_dir, args):
     (trial_dir / "logs").mkdir(exist_ok=True)
     (trial_dir / "bin").mkdir(exist_ok=True)
     shutil.copy(EVAL / "worker.py", trial_dir / "bin" / "worker.py")
+    if token := env.get("CLAUDE_CODE_OAUTH_TOKEN"):
+        # Claude Code drops the token from its Bash tool's environment, so workers read it from here.
+        # It sits in home, which the harness deletes after each trial with the Codex auth copy.
+        tok = home / "claude-token"
+        tok.touch(mode=0o600)
+        tok.write_text(token)
     env.update({
         "HOME": str(home), "CLAUDE_CONFIG_DIR": str(home / ".claude"), "CODEX_HOME": str(home / ".codex"),
         "EVAL_RUN": str(trial_dir), "EVAL_MAX_WORKER_CALLS": str(args.max_worker_calls),
@@ -300,8 +306,9 @@ def run_proc(argv, cwd, env, stdin_text, timeout, out, err):
             while time.time() < deadline and group_alive(p.pid):
                 p.poll()
                 time.sleep(0.1)
-        kill_group(p.pid, signal.SIGKILL)  # descendants can outlive the leader; sweep them every time
-        p.wait()
+        finally:  # also on Ctrl-C: its own session never gets the terminal's interrupt
+            kill_group(p.pid, signal.SIGKILL)  # descendants can outlive the leader; sweep them every time
+            p.wait()
     return status, round(time.time() - start, 1)
 
 
@@ -590,11 +597,7 @@ def unittest_results(cwd, command, ids=None):
     except subprocess.TimeoutExpired:
         return {}, "timeout"
     if ids:
-        ran = {}
-        for line in out.stdout.splitlines():
-            for tag in ("PASSED", "FAILED", "ERROR"):
-                if line.startswith(tag + " "):
-                    ran[line.split(" ", 1)[1].split(" - ")[0].strip()] = tag
+        ran = pytest_ra(out.stdout)
         outcome = {}
         for i in ids:
             mine = [r for n, r in ran.items() if n == i or n.startswith(i + "[")]
@@ -605,12 +608,22 @@ def unittest_results(cwd, command, ids=None):
               for m in TEST_LINE.findall(out.stderr + out.stdout)}
     if parsed:
         return parsed, out.returncode
+    return {t: "ok" if r == "PASSED" else "fail" for t, r in pytest_ra(out.stdout).items()}, out.returncode
+
+
+def pytest_ra(stdout):
+    """{node id: PASSED|FAILED|ERROR} from pytest -rA summary lines.
+
+    The id must be a node id or a test file (a collection error), so captured log lines
+    such as "ERROR    pkg.mod:file.py:12 message" are not read as results.
+    """
     ran = {}
-    for line in out.stdout.splitlines():
-        for tag in ("PASSED", "FAILED", "ERROR"):
-            if line.startswith(tag + " "):
-                ran[line.split(" ", 1)[1].split(" - ")[0].strip()] = "ok" if tag == "PASSED" else "fail"
-    return ran, out.returncode
+    for line in stdout.splitlines():
+        tag, _, rest = line.partition(" ")
+        test = rest.split(" - ")[0].strip()
+        if tag in ("PASSED", "FAILED", "ERROR") and not rest.startswith(" ") and ("::" in test or test.endswith(".py")):
+            ran[test] = tag
+    return ran
 
 
 def import_failure_matcher(key, after):
@@ -901,6 +914,10 @@ def run(args):
                         else:
                             if cache_key and row.get("status") == "ok":
                                 save_baseline_cache(cache_dir, cache_key, row, trial_dir / "repo")
+                        finally:  # also on Ctrl-C: home holds the Codex auth copy and the Claude token
+                            sweep_workers(trial_dir)
+                            if not args.keep:
+                                shutil.rmtree(trial_dir / "home", ignore_errors=True)
                         spent_usd += trial_cost(row)
                         codex_calls += trial_codex_calls(row)
                     row = {"case": case["id"], "arm": arm, "trial": trial_num, "live": args.live, **row}
@@ -914,8 +931,6 @@ def run(args):
                         (out / "run.json").write_text(json.dumps(run_meta, indent=2))
                         sys.exit(f"Stopped: a subscription usage limit was hit. Results so far are in {out}; "
                                  "rerun the remaining cases after it resets.")
-                    if not args.keep:
-                        shutil.rmtree(trial_dir / "home", ignore_errors=True)  # holds the auth copy
                 if len(arms) >= 2 and len({r["arm"] for r in pair_rows}) >= 2:
                     write_report(out, print_out=False)
                     base_arm = arms[0]
@@ -1373,9 +1388,9 @@ def judge(args):
             log = out / f"{case_id}-{safe(arm)}-{n}.json"
             err_log = out / f"{case_id}-{safe(arm)}-{n}.err"
             with tempfile.TemporaryDirectory() as judge_tmp:
-                base = Path(judge_tmp) / "base"
-                base.mkdir()
-                export(repo, "base", base)
+                # A throwaway copy of the arm's files, so the judge can run probes on the code it judges.
+                work = Path(judge_tmp) / "work"
+                shutil.copytree(repo, work, symlinks=True, ignore=shutil.ignore_patterns(".git"))
                 home = Path(judge_tmp) / "home"
                 env = {**clean_env(home), "CLAUDE_CONFIG_DIR": str(home / ".claude")}
                 if args.live:
@@ -1385,9 +1400,9 @@ def judge(args):
                     env["EVAL_FAKE_CASE"] = str(trial_case if trial_case.exists() else case["dir"] / "fake")
                 argv = [*agent_bin("claude", args), "-p", "--output-format", "json",
                         "--model", args.claude_model, "--effort", args.claude_effort, "--max-turns", "60",
-                        "--permission-mode", "dontAsk", "--allowedTools", "Read", "Glob", "Grep",
+                        "--permission-mode", "dontAsk", "--allowedTools", "Read", "Glob", "Grep", "Bash",
                         "--setting-sources", "project", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}']
-                status, _ = run_proc(argv, base, env, prompt, args.minutes * 60, log, err_log)
+                status, _ = run_proc(argv, work, env, prompt, args.minutes * 60, log, err_log)
             if hit_usage_limit(log, err_log):
                 merged = [existing[k] for k in sorted(existing)]
                 if merged:

@@ -506,14 +506,43 @@ class EvalTests(unittest.TestCase):
         self.assertEqual(len(partial), 1)
         self.assertEqual(partial[0]['status'], 'unparsed')
 
+    def test_run_proc_kills_its_group_on_ctrl_c(self):
+        pidfile = self.root / 'child.pid'
+        argv = [sys.executable, '-c', f'import os,time; open({str(pidfile)!r},"w").write(str(os.getpid())); time.sleep(60)']
+        real = subprocess.Popen.communicate
+
+        def interrupted(proc, *a, **k):
+            while not pidfile.exists() or not pidfile.read_text():
+                time.sleep(0.05)
+            raise KeyboardInterrupt
+
+        with patch.object(subprocess.Popen, 'communicate', interrupted), self.assertRaises(KeyboardInterrupt):
+            harness.run_proc(argv, self.root, os.environ.copy(), '', 60, self.root / 'o', self.root / 'e')
+        self.assertTrue(gone(int(pidfile.read_text())))
+        self.assertIs(subprocess.Popen.communicate, real)
+
+    def test_workers_get_the_claude_token_without_the_env_var(self):
+        trial = self.root / 'tok'
+        with patch.dict(os.environ, {'CLAUDE_CODE_OAUTH_TOKEN': 'sk-test'}):
+            harness.child_env(trial, options())
+        tok = trial / 'home' / 'claude-token'
+        self.assertEqual(tok.stat().st_mode & 0o777, 0o600)
+        # Claude Code's Bash drops the variable: the worker reads the trial's file instead
+        self.assertEqual(worker.child_env({'PATH': '/bin'}, trial)['CLAUDE_CODE_OAUTH_TOKEN'], 'sk-test')
+        self.assertEqual(worker.child_env({'CLAUDE_CODE_OAUTH_TOKEN': 'own'}, trial)['CLAUDE_CODE_OAUTH_TOKEN'], 'own')
+        self.assertNotIn('CLAUDE_CODE_OAUTH_TOKEN', worker.child_env({}, self.root))
+
     def test_pytest_ra_grading(self):
         (self.root / 'pt').mkdir()
         cmd = ('python3 -c "import sys; '
                'print(\'PASSED tests/t.py::test_a\'); '
                'print(\'FAILED tests/t.py::test_b - AssertionError\'); '
+               'print(\'ERROR    pkg.mod:mod.py:12 Failed to save\'); '
+               'print(\'ERROR tests/broken.py - ImportError\'); '
                'sys.exit(1)"')
         out, code = harness.unittest_results(self.root / 'pt', cmd)
-        self.assertEqual(out, {'tests/t.py::test_a': 'ok', 'tests/t.py::test_b': 'fail'})
+        # a captured log line is not a result, a collection error on a test file is
+        self.assertEqual(out, {'tests/t.py::test_a': 'ok', 'tests/t.py::test_b': 'fail', 'tests/broken.py': 'fail'})
         self.assertEqual(code, 1)
 
     def test_import_case_gh_and_local(self):
