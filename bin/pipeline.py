@@ -80,8 +80,6 @@ READ = {"builder": f"Read only these sections of {PLAYBOOK}: Roles, After implem
         "planner": f"Read only these sections of {PLAYBOOK}: Roles, Scratch files, Before coding. The rest is the orchestrator's."}
 ROUND_STATUS = {"CLEAN", "FINDINGS", "NEEDS_DECISION", "DELTA_PASS", "INCOMPLETE"}
 REQUIRED = ("blocking", "should-fix")
-# shortcut: trusts the orchestrator's text, so a false claim still passes; store approvals outside its reach to enforce
-APPROVED = re.compile(r"(?<!not )(?<!never )(?<!n't )\bapproved by user \d{4}-\d{2}-\d{2}\b", re.IGNORECASE)
 LATE_ROUND = 4  # from this round on, a new finding in code no repair touched is required only when Blocking
 # A repair this big, or one that touches a file an earlier repair changed, gets a delta review first.
 DELTA_LINES, DELTA_FILES = 50, 3
@@ -354,7 +352,7 @@ def plan(ticket, folder, s, final, write=True):
     if again:
         return 2, "recurring", (f"repeating: {'; '.join(again)}. Find the missing decision and ask the user (decision gate): "
                                 "redesign the area, put the file back to base and add new code beside it, or narrow the scope. "
-                                f"Record 'Repeat r<last round>: <the user's choice>' in {folder}/decisions.md"), None, []
+                                f"Record 'Repeat r<last round>: <the user's choice>. Approved by user <YYYY-MM-DD>' in {folder}/decisions.md"), None, []
     if st in ("NEEDS_DECISION", "NEEDS_OPUS", "INCOMPLETE"):  # NEEDS_OPUS: the old label
         return 2, "decide", f"{name} round {n} is {st}: read the ledger at that round and decide (or gate)", None, []
     _, tree, saved, problems = T.code_state(folder, r)
@@ -530,7 +528,7 @@ def apply_triage(v, triage):
         reason, evidence = str(t.get("reason") or "").strip(), str(t.get("evidence") or "").strip()
         if not (reason and evidence):
             sys.exit(f"record-review refused: triage {action} of {fid} needs 'evidence' (path:line) and 'reason'")
-        if f.get("requirement") and not APPROVED.search(reason):
+        if f.get("requirement") and not T.APPROVED.search(reason):
             sys.exit(f"record-review refused: {fid} says a requirement is missing or narrowed; "
                      "dropping or downgrading it needs 'Approved by user <YYYY-MM-DD>' in the reason")
         new = "dropped" if action == "drop" else str(t.get("severity") or "")

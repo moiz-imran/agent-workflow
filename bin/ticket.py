@@ -19,7 +19,8 @@ ready:    the gate before a review is sent. Exit 1, listing each problem, unless
 recurring: findings raised in 3 or more rounds, and files cited by Blocking or Should-fix
           lines in two rounds in a row. Either usually means a missing decision, not
           missing code. status and ready warn about these since the last CLEAN round.
-          A decisions.md line "Repeat r<n>: <what the user chose>" clears rounds up to n.
+          A decisions.md line "Repeat r<n>: <what the user chose>. Approved by user <date>"
+          clears rounds up to n.
 
 shortcut: ledgers are free text. Findings are lines with "**F<id> Blocking|Should-fix";
 a finding is closed when a later line names it with closed/resolved/fixed/withdrawn/
@@ -56,6 +57,14 @@ SEVERE = re.compile(r"\b(Blocking|CRITICAL)\b", re.IGNORECASE)
 CITE = re.compile(r"([\w.-]+\.(?:py|tsx?|jsx?|sql|ya?ml|json|s?css|java|go|kt)):\d+")
 # shortcut: one cap for every repo; median ticket needs 2-8 rounds, the 38-50 round outliers burned ~36% of Codex tokens.
 ROUND_CAP = 10
+# shortcut: trusts the orchestrator's text, so a false claim still passes; store approvals outside its reach to enforce
+APPROVED = re.compile(r"(?<!not )(?<!never )(?<!n't )\bapproved by user \d{4}-\d{2}-\d{2}\b", re.IGNORECASE)
+
+
+def approved_lines(text, prefix):
+    """The <n> of each decisions.md line '<prefix><n>: ...' that carries a user approval with a date."""
+    return [int(n) for n, rest in re.findall(rf"^\s*{prefix}(\d+):(.*)$", text, re.MULTILINE | re.IGNORECASE)
+            if APPROVED.search(rest)]
 TRIVIAL_TEST_DOC_CAP = 15  # changed lines (added + deleted) allowed in test/doc files after CLEAN without a new round
 DOC_PATH = re.compile(r"\.(?:md|mdx|rst)$", re.IGNORECASE)
 TYPING_MODS = {"typing", "typing_extensions", "collections.abc"}
@@ -466,12 +475,12 @@ def ready(a, folder):
         problems.append(gap)
     d = folder / "decisions.md"
     dtext = d.read_text() if d.exists() else ""
-    raised = [int(n) for n in re.findall(r"^\s*Round cap (\d+):.*Approved by user", dtext, re.MULTILINE | re.IGNORECASE)]
+    raised = approved_lines(dtext, "Round cap ")
     cap = max([ROUND_CAP, *raised])
     if saved and max(saved) > cap:
         problems.append(f"round {max(saved)} is past the round cap of {cap}. Stop repairing and ask the user whether a "
                         "requirement, decision or the scope is wrong; to continue anyway, record "
-                        "'Round cap <n>: Approved by user <date>' in decisions.md")
+                        "'Round cap <n>: Approved by user <YYYY-MM-DD>' in decisions.md")
     if a.final:
         waived = re.search(r"^\s*No real run:", dtext, re.MULTILINE)
         if not (folder / "real-run.md").exists() and not waived:
@@ -496,7 +505,7 @@ def recurring(folder, since_clean=True):
     """Repeats: a finding ID raised in 3 or more rounds, or a file cited by Blocking
     lines in two rounds in a row (triage lines don't count). Reviewers renumber a repeat each round, so the file catches what the ID misses."""
     d = folder / "decisions.md"
-    acked = max([0, *map(int, re.findall(r"^\s*Repeat r(\d+):", d.read_text(), re.MULTILINE))]) if d.exists() else 0
+    acked = max([0, *approved_lines(d.read_text(), "Repeat r")]) if d.exists() else 0
     out = []
     for led in ledgers(folder):
         rs = rounds(led.read_text(errors="ignore"))
