@@ -11,7 +11,8 @@
 status prints JSON for the Ticket Board panel: every /tmp ticket's verdict, phase and review rounds.
 It makes next's decision but writes nothing.
 
-init writes /tmp/<ticket>/pipeline.json. next reads the scratch folder (map.md, spec.md, plan-review.md,
+init writes /tmp/<ticket>/pipeline.json. The orchestrator saves the ticket text as /tmp/<ticket>/ticket.md:
+next prints STOP until it exists, and every brief points to it. next reads the scratch folder (map.md, spec.md, plan-review.md,
 decisions.md, ledgers, outcomes.csv, checks receipts, saved rounds), prints the phase and why,
 writes that phase's brief to /tmp/<ticket>/briefs/ and prints the host command to run. A phase
 that needs the orchestrator or the user (plan review, NEEDS_DECISION, a recurring finding) prints
@@ -124,7 +125,8 @@ def start(p, title, agent, s, deps=True, checkout=None, host=HOST):
 
 def head(s, ticket, folder):
     return [f"Ticket: {ticket}", *[f"Checkout: {r}" for r in s["repos"]], *[f"Related: {r}" for r in s["related"]],
-            f"Base: {s['base']}", f"Scratch: {folder}", f"Decisions in force: {', '.join(decisions(folder)) or 'none yet'}",
+            f"Base: {s['base']}", f"Scratch: {folder}", f"Ticket text: {folder}/ticket.md (the requirements; read it first)",
+            f"Decisions in force: {', '.join(decisions(folder)) or 'none yet'}",
             READ_ALL,
             "Never sleep or poll for a worker. After you start one, end your turn and let the host deliver the result.", ""]
 
@@ -278,6 +280,8 @@ def pushed(repo):
 def plan(ticket, folder, s, final, write=True):
     """(code, phase, message, brief name or None, brief lines). code: 0 run, 2 stop, 3 done.
     write=False (status) skips the repair brief, the one file plan() writes itself."""
+    if not (folder / "ticket.md").exists():  # every brief points workers at it, so no worker starts without it
+        return 2, "ticket", f"no ticket.md: save the ticket text as the user gave it to {folder}/ticket.md", None, []
     h = head(s, ticket, folder)
     m = folder / "map.md"
     if not s["small"] and not (folder / "spec.md").exists() and not (folder / "plan-review.md").exists():

@@ -31,8 +31,11 @@ def main():
             s = {"base": "main", "repos": [str(repo)], "related": [], "small": False}
             phase = lambda **k: P.plan(ticket, folder, s, k.get("final", False))[:2]
 
+            assert phase() == (2, "ticket"), phase()  # no worker starts before the ticket text is saved
+            (folder / "ticket.md").write_text("Add followers.\n")
             assert phase() == (0, "plan"), phase()
             plan_lines = P.plan(ticket, folder, s, False)[4]
+            assert f"Ticket text: {folder}/ticket.md (the requirements; read it first)" in plan_lines, plan_lines
             assert P.READ["planner"] in plan_lines and P.READ_ALL not in plan_lines and "spec.md" in plan_lines[-1], plan_lines
             assert "--agent" in P.role("planner") and P.ROLES["planner"]["model"] in P.role("planner")
             (folder / "map.md").write_text("- [ ] writer foo\n")
@@ -354,6 +357,7 @@ def main():
             sg("add", "-A"), sg("commit", "-qm", "base")
             base_sha = sg("rev-parse", "HEAD").stdout.strip()
             (sf / "spec.md").write_text("# Spec\n"), (sf / "plan-review.md").write_text("ok\n"), (sf / "checks").mkdir()
+            (sf / "ticket.md").write_text("Slice it.\n")
             ss = {"base": base_sha, "repos": [str(s_dir)], "related": [], "small": False, "slices": {str(s_dir): ["s1", "s2"]}}
             (sf / "pipeline.json").write_text(json.dumps(ss))
             c, ph, _, nm, bl = P.plan("SLC-1", sf, ss, False)

@@ -20,6 +20,7 @@ The orchestrator is the thread you talk to. Delegate substantial investigation, 
 - Use your configured subscription providers. Never switch silently to an API key, proxy provider or extra paid usage.
 - Start each worker with the agent, model and effort that `roles.toml` gives its role. Raise effort above a role's default only for a hard design or implementation decision, and only to a level in the role's `efforts` list. Add no routing layer that sends work to smaller models.
 - A missing model or capability means the work is incomplete. It is never a reason to switch silently to another model or agent.
+- When a worker fails to start, stop and ask the user. A sign-in error is one example. Report the command and its error, then end the turn. Do not do the role's work yourself or in an in-process subagent, such as the Claude Code `Agent` tool. An in-process subagent dies when your turn ends and can leave half-done work.
 - Write one self-contained brief per substantial phase. It gives the exact checkout and base, the dirty-tree baseline, constraints and decision numbers, acceptance checks and the ledger path. Workers read source, logs and skills themselves. Do not preload them into the orchestrator.
 - Investigators, planners and reviewers are read-only on repos. Assign any supporting write explicitly, with the files it may touch.
 - Reviewers may have no network. When a ticket depends on a design page, fetch it first and put the relevant excerpts and the page version in the brief or a scratch file it names.
