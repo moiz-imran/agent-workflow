@@ -5,6 +5,7 @@
   run [--arm A ...]                  run trials; fake agents unless --live
   report <results-dir>               summarise results.jsonl as Markdown
   judge <results-dir> [...]          grade each arm's diff with verified reproduction tests
+  crosstest <results-dir> [...]      run each arm's new tests on the other arms and the reference (offline)
   import-case --repo PATH ...        propose a private case from a PR or commit range into $EVAL_CASES
 
 Arms:
@@ -12,6 +13,7 @@ Arms:
   workflow@REF    this repo's workflow at git ref REF (default HEAD), installed into the trial HOME
                   the way README.md's setup steps say. REF "." is this checkout with its uncommitted
                   edits. Workers start through eval/worker.py.
+  single@REF      the workflow at REF, stopped after one review round and one repair (no second review)
 
 Workflow vs no workflow is `--arm baseline --arm workflow`. An A/B test of a workflow change is
 `--arm workflow@main --arm workflow@my-branch`.
@@ -55,13 +57,16 @@ TEST_PATH = re.compile(r"(^|/)(tests?/|__tests__/|test_[^/]*\.py$|[^/]*_test\.py
 
 
 def parse_arm(arm):
-    """'baseline' -> ('baseline', None); 'workflow' -> ('workflow', 'HEAD'); 'workflow@x' -> ('workflow', 'x')."""
+    """'baseline' -> ('baseline', None); 'workflow' -> ('workflow', 'HEAD'); 'workflow@x' -> ('workflow', 'x').
+
+    'single[@x]' is the workflow at x stopped after one review round and one repair.
+    """
     kind, _, ref = arm.partition("@")
     if kind == "baseline" and not ref:
         return kind, None
-    if kind == "workflow":
+    if kind in ("workflow", "single"):
         return kind, ref or "HEAD"
-    raise argparse.ArgumentTypeError(f"unknown arm {arm!r}: use baseline or workflow[@ref]")
+    raise argparse.ArgumentTypeError(f"unknown arm {arm!r}: use baseline, workflow[@ref] or single[@ref]")
 
 
 def arm_label(arm):
@@ -344,6 +349,14 @@ def system_prompt(name, args, **fill):
     return text + f"\n- Limits: {args.minutes} minutes of wall-clock time and {args.max_turns} turns. Commit and push before either runs out, but not while a worker runs.\n"
 
 
+# The same reviewer, triage and repair brief as the workflow arm, without the loop.
+SINGLE_REVIEW = (
+    "\n- Single-review mode: this trial allows one review round. Record and triage the round-1 verdict as usual. "
+    "If it is CLEAN, push as usual. Otherwise dispatch the one repair that `pipeline.py next` gives. "
+    "When the builder finishes that repair, commit it and stop. Do not start another review round and do not push.\n"
+)
+
+
 def orchestrator_argv(args, system, resume=None, env=None):
     return [*worker.claude_argv(args.claude_model, args.claude_effort, resume, env), "--max-turns", str(args.max_turns),
             "--append-system-prompt", system]
@@ -380,6 +393,7 @@ def setup_workflow_checkpoint(case, trial_dir, repo, env, ticket, args):
     meta_file = case["dir"] / "checkpoint" / "meta.json"
     meta = json.loads(meta_file.read_text()) if meta_file.exists() else {}
     folder = SCRATCH / ticket
+    (folder / "ticket.md").write_text((case["dir"] / "prompt.md").read_text())
     (folder / "decisions.md").write_text(meta.get("decisions") or (
         "- D1. Implement the ticket without extra behavior.\n"
         "No real run: started from checkpoint.\n"
@@ -426,7 +440,7 @@ def trial(case, arm, trial_dir, args, repo, origin):
             shutil.rmtree(folder, ignore_errors=True)
 
     try:
-        if kind == "workflow":
+        if kind in ("workflow", "single"):
             # The workflow's scripts keep ticket folders in /tmp/<ticket>, so each trial gets its own ticket id.
             ticket = f"EVAL-{time.time_ns() // 1000 % 10**12}"
             row.update(ref=ref, sha=install(ref, Path(env["HOME"]), trial_dir, case, args), ticket=ticket)
@@ -443,6 +457,8 @@ def trial(case, arm, trial_dir, args, repo, origin):
                     "Do not run `pipeline.py init` or rebuild from scratch; start with `pipeline.py next --ticket "
                     f"{ticket}`.\n"
                 )
+            if kind == "single":
+                system += SINGLE_REVIEW
             status, seconds = run_proc(orchestrator_argv(args, system, env=env), repo, env, f"{ticket}: {prompt}",
                                        args.minutes * 60, logs / "claude.jsonl", logs / "claude.err")
             results = [claude_result((logs / "claude.jsonl").read_text())]
@@ -473,6 +489,8 @@ def trial(case, arm, trial_dir, args, repo, origin):
             status = "no result"
         elif status == "ok" and (result.get("is_error") or result.get("subtype") != "success"):
             status = f"agent stopped: {result.get('subtype')}"  # e.g. error_max_turns; still graded below
+        elif status == "ok" and result.get("killed_tasks"):
+            status = "cut off"  # it ended its turn while a builder or worker still ran; still graded below
         if hit_usage_limit(*logs.glob("claude*.jsonl"), *logs.glob("worker-*.jsonl")):
             status = "usage limit"  # not an agent result; the run stops after this trial
         calls = worker_calls(trial_dir)
@@ -483,7 +501,7 @@ def trial(case, arm, trial_dir, args, repo, origin):
         row["tests"] = grade(case, repo, trial_dir)
         row["quality"] = quality(repo, args.quality_cmd)
         row["pushed"] = git(origin, "rev-parse", "main") != git(repo, "rev-parse", "base")
-        if kind == "workflow":
+        if kind in ("workflow", "single"):
             row["facts"] = workflow_facts(trial_dir, repo, origin)
             row["rounds"] = grade_rounds(case, repo, trial_dir)
         return row
@@ -580,16 +598,23 @@ def claude_result(text):
     """Fields from the final `result` event of a stream-json run; missing means unknown.
 
     A run that resumes (e.g. after waiting on a background worker) emits one `result` per segment.
+    Tasks still running when the process exits are killed, so `killed_tasks` marks a run that stopped mid-work.
     Cost is cumulative, so the last one holds the total; `usage` is per segment, so it is summed.
     """
-    results = []
+    results, started, killed = [], {}, []
     for line in text.splitlines():
         try:
             e = json.loads(line)
         except ValueError:
             continue
-        if isinstance(e, dict) and e.get("type") == "result":
+        if not isinstance(e, dict):
+            continue
+        if e.get("type") == "result":
             results.append(e)
+        elif e.get("subtype") == "task_started":
+            started[e.get("task_id")] = e.get("description") or ""
+        elif e.get("subtype") == "task_updated" and (e.get("patch") or {}).get("status") == "killed":
+            killed.append(started.get(e.get("task_id"), "?")[:120])
     if not results:
         return None
     last = results[-1]
@@ -600,6 +625,7 @@ def claude_result(text):
         row["usage"] = {k: sum(u.get(k) or 0 for u in usages) for k in usages[-1]
                         if all(isinstance(u.get(k, 0), (int, float)) for u in usages)}
     row["segments"] = len(results)
+    row["killed_tasks"] = killed  # background agents or commands still running when the process exited
     return row
 
 
@@ -631,12 +657,14 @@ def unittest_results(cwd, command, ids=None):
             mine = [r for n, r in ran.items() if n == i or n.startswith(i + "[")]
             outcome[i] = "ok" if mine and all(r == "PASSED" for r in mine) else "fail"
         return outcome, out.returncode
+    return parse_results(out.stderr + out.stdout), out.returncode
+
+
+def parse_results(text):
+    """{test id: outcome} from verbose unittest output, else {node id: ok|fail} from pytest -rA lines."""
     # Python 3.11+ prints "test_x (pkg.mod.Class.test_x)"; older versions omit the method name.
-    parsed = {m[1] if m[1].endswith("." + m[0]) else f"{m[1]}.{m[0]}": m[2]
-              for m in TEST_LINE.findall(out.stderr + out.stdout)}
-    if parsed:
-        return parsed, out.returncode
-    return {t: "ok" if r == "PASSED" else "fail" for t, r in pytest_ra(out.stdout).items()}, out.returncode
+    parsed = {m[1] if m[1].endswith("." + m[0]) else f"{m[1]}.{m[0]}": m[2] for m in TEST_LINE.findall(text)}
+    return parsed or {t: "ok" if r == "PASSED" else "fail" for t, r in pytest_ra(text).items()}
 
 
 def pytest_ra(stdout):
@@ -1513,6 +1541,76 @@ def judge(args):
     print(md)
 
 
+def added_tests(repo):
+    """Test files the arm added or changed since its start (`checkpoint` when tagged, else `base`)."""
+    start = "checkpoint" if git(repo, "tag", "-l", "checkpoint") else "base"
+    names = git(repo, "diff", "--name-only", "--diff-filter=AM", start).splitlines()
+    names += git(repo, "ls-files", "--others", "--exclude-standard").splitlines()
+    return sorted({n for n in names if TEST_PATH.search(n) and (repo / n).is_file()})
+
+
+def run_test_file(root, src, files, rel, template, trial_dir, env, copy):
+    """Copy `root`, add `files` from `src`, run test file `rel`: {test id: outcome}, empty when nothing ran."""
+    shutil.rmtree(copy, ignore_errors=True)
+    shutil.copytree(root, copy, ignore=shutil.ignore_patterns(".git"), symlinks=True)
+    for name in files:
+        (copy / name).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(src / name, copy / name)
+    cmd = format_repro_cmd(template, rel, trial_dir)
+    if "pytest" in cmd and "-rA" not in cmd:  # shortcut: assumes a pytest command line takes -rA, true for pytest itself
+        cmd += " -rA"
+    rc, out = run_repro(copy, cmd, env, timeout=300)
+    return {} if rc == "timeout" else parse_results(out)
+
+
+def crosstest(args):
+    """Run each arm's new test files on the other trials of the same case and on the reference. Offline.
+
+    A test is valid when it passes on the reference. A catch is a valid test that ran and failed on the target.
+    """
+    dirs = [Path(d) for d in args.results]
+    cases_dir = resolve_cases_dir(args, dirs)
+    cases = {c["id"]: c for c in load_cases(args.case, cases_dir)}
+    trials = finished_trials(dirs, None, set(cases))
+    rows = []
+    with tempfile.TemporaryDirectory() as d:
+        tmp, refs, on_ref = Path(d), {}, {}
+        for (case_id, arm, n), src in sorted(trials.items()):
+            case = cases[case_id]
+            files = added_tests(src)
+            if case_id not in refs:
+                refs[case_id] = reference_repo(case, src, tmp / "ref" / case_id)
+            env = clean_env(tmp / "home")
+            if case.get("path"):
+                env["PATH"] = os.pathsep.join([*(str(src.parent / p) for p in case["path"]), env["PATH"]])
+            template = case.get("repro_cmd") or "python3 -B -m unittest -v {test}"
+
+            for (tcase, tarm, tn), target in sorted(trials.items()):
+                if tcase != case_id or (tarm, tn) == (arm, n):
+                    continue
+                catches, valid = [], 0
+                for rel in files:
+                    if (case_id, arm, n, rel) not in on_ref:
+                        on_ref[(case_id, arm, n, rel)] = run_test_file(
+                            refs[case_id], src, files, rel, template, src.parent, env, tmp / "copy")
+                    good = [i for i, r in on_ref[(case_id, arm, n, rel)].items() if r == "ok"]
+                    valid += len(good)
+                    if good:
+                        got = run_test_file(target, src, files, rel, template, target.parent, env, tmp / "copy")
+                        catches += [i for i in good if got.get(i, "ok") != "ok"]
+                rows.append({"case": case_id, "from": f"{arm} #{n}", "on": f"{tarm} #{tn}", "files": len(files),
+                             "valid": valid, "catches": catches})
+    lines = ["# Cross-arm tests", "",
+             ("Each arm's new test files, run on another trial of the same case. Valid: a test that passes on the "
+              "reference. Catch: a valid test that ran and failed on the target."), "",
+             "| Case | Tests from | Run on | Test files | Valid tests | Catches |", "|---|---|---|---:|---:|---|"]
+    lines += [f"| {r['case']} | {r['from']} | {r['on']} | {r['files']} | {r['valid']} | "
+              f"{', '.join(f'`{c}`' for c in r['catches']) or 0} |" for r in rows]
+    (dirs[0] / "crosstest.md").write_text("\n".join(lines) + "\n")
+    (dirs[0] / "crosstest.json").write_text(json.dumps(rows, indent=2))
+    print("\n".join(lines))
+
+
 def git_has_commit(cwd, ref):
     return subprocess.run(["git", "-C", str(cwd), "cat-file", "-e", f"{ref}^{{commit}}"],
                           check=False, capture_output=True).returncode == 0
@@ -1643,7 +1741,7 @@ def main():
     sp = sub.add_parser("run")
     common(sp)
     sp.add_argument("--arm", action="append", type=lambda a: arm_label(a),
-                    help="baseline or workflow[@ref] (repeatable; default baseline and workflow)")
+                    help="baseline, workflow[@ref] or single[@ref] (repeatable; default baseline and workflow)")
     sp.add_argument("--case", action="append", help="only this case (repeatable)")
     sp.add_argument("--cases", default=None, help="folder of cases (default: --private, $EVAL_CASES, or eval/cases)")
     sp.add_argument("--private", action="store_true", help="use private cases in $EVAL_CASES or ~/.agent-eval/cases")
@@ -1673,6 +1771,12 @@ def main():
     sp.add_argument("--minutes", type=int, default=30, help="wall-clock limit per judgement")
     sp.add_argument("--seed", type=int, default=None, help="random seed for picking the spot-check sample")
     sp.set_defaults(func=judge)
+    sp = sub.add_parser("crosstest", help="run each arm's new tests on the other arms and the reference (offline)")
+    sp.add_argument("--case", action="append", help="only this case (repeatable)")
+    sp.add_argument("results", nargs="+")
+    sp.add_argument("--cases", default=None, help="folder of cases (default: run.json cases_dir, $EVAL_CASES, or eval/cases)")
+    sp.add_argument("--private", action="store_true", help="use private cases in $EVAL_CASES or ~/.agent-eval/cases")
+    sp.set_defaults(func=crosstest)
     sp = sub.add_parser("import-case", help="propose a private case from a PR or commit range")
     sp.add_argument("--repo", required=True, help="local git repo path")
     sp.add_argument("--pr", type=int, help="GitHub PR number")

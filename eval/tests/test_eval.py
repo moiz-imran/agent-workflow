@@ -1,6 +1,7 @@
 """Offline harness checks; agent entry points must always resolve to fake_agent.py."""
 import argparse
 import importlib.util
+import io
 import json
 import os
 import re
@@ -10,6 +11,7 @@ import sys
 import tempfile
 import time
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -246,7 +248,16 @@ class EvalTests(unittest.TestCase):
                                'usage': {'output_tokens': out, 'service_tier': 'standard'}})
         r = harness.claude_result('\n'.join([seg(1.0, 10), 'not json', seg(2.5, 5)]))
         self.assertEqual((r['total_cost_usd'], r['usage'], r['segments']), (2.5, {'output_tokens': 15}, 2))
+        self.assertEqual(r['killed_tasks'], [])
         self.assertIsNone(harness.claude_result('{"type": "assistant"}'))
+        # A builder still running when the orchestrator's process exits is killed: the trial was cut off.
+        events = [{'type': 'system', 'subtype': 'task_started', 'task_id': 'a1', 'description': 'Builder'},
+                  {'type': 'system', 'subtype': 'task_started', 'task_id': 'b2', 'description': 'checks'},
+                  {'type': 'system', 'subtype': 'task_updated', 'task_id': 'b2', 'patch': {'status': 'completed'}},
+                  json.loads(seg(1.0, 10)),
+                  {'type': 'system', 'subtype': 'task_updated', 'task_id': 'a1', 'patch': {'status': 'killed'}}]
+        cut = harness.claude_result('\n'.join(map(json.dumps, events)))
+        self.assertEqual(cut['killed_tasks'], ['Builder'])
 
     def test_change_diff_includes_untracked(self):
         _case, _trial, repo = self.fixture()
@@ -266,7 +277,9 @@ class EvalTests(unittest.TestCase):
         self.assertEqual(harness.parse_arm('baseline'), ('baseline', None))
         self.assertEqual(harness.parse_arm('workflow'), ('workflow', 'HEAD'))
         self.assertEqual(harness.arm_label('workflow@main'), 'workflow@main')
-        for bad in ('single', 'baseline@x', 'review-only'):
+        self.assertEqual(harness.parse_arm('single'), ('single', 'HEAD'))
+        self.assertEqual(harness.arm_label('single@main'), 'single@main')
+        for bad in ('solo', 'baseline@x', 'review-only'):
             with self.assertRaises(argparse.ArgumentTypeError):
                 harness.parse_arm(bad)
 
@@ -758,6 +771,52 @@ class EvalTests(unittest.TestCase):
         self.assertIn('## Hidden tests per review round', report)
         self.assertIn('| ckpt-repair | workflow@. | 1 | 1 | 0/1 | 0 |', report)
         self.assertFalse(list(out2.glob('*/*/grade-*-round-*')))
+
+        # Single-review arm: the same round-1 review and one repair, then it stops without a second review.
+        out3 = self.root / 'ckpt_out3'
+        p3 = subprocess.run([sys.executable, '-B', str(EVAL / 'run.py'), 'run', '--arm', 'single@.',
+                             '--checkpoint', '--cases', str(cases_dir), '--case', 'ckpt-repair',
+                             '--repeats', '1', '--output', str(out3)],
+                            check=False, capture_output=True, text=True, env=env)
+        self.assertEqual(p3.returncode, 0, p3.stderr)
+        one = json.loads(next(out3.glob('*/results.jsonl')).read_text().splitlines()[0])
+        self.assertEqual((one['arm'], one['status'], one['pushed']), ('single@.', 'ok', False), one)
+        self.assertTrue(one['tests']['solved'], one)
+        self.assertEqual(one['facts']['workers'], {'claude': 1, 'codex': 1})
+        self.assertEqual((one['facts']['review_rounds'], one['facts']['statuses']), (1, ['FINDINGS']))
+        self.assertEqual([(s['round'], s['solved']) for s in one['rounds']], [(1, False), (2, True)])
+
+    def test_crosstest(self):
+        cases_dir = self.root / 'cases'
+        self._make_judge_case('cx', with_ref_diff=True)
+        res = self.root / 'cx_results'
+        rows = []
+        for arm, code, tests in (
+            ('A', 'def calc(x):\n    return x * 2 if x >= 0 else 0\n',
+             {'test_a.py': 'import unittest\nfrom app import calc\nclass A(unittest.TestCase):\n'
+                           '    def test_neg(self): self.assertEqual(calc(-1), 0)\n'
+                           '    def test_pos(self): self.assertEqual(calc(2), 4)\n'}),  # passes on both: no catch
+            ('B', 'def calc(x):\n    return x * 2\n',  # misses the negative case
+             {'test_b.py': 'import unittest\nfrom app import calc\nclass B(unittest.TestCase):\n'
+                           '    def test_neg(self): self.assertEqual(calc(-1), -2)\n'}),  # wrong: fails on the reference
+        ):
+            repo = res / f'cx-{arm}-1' / 'repo'
+            shutil.copytree(cases_dir / 'cx' / 'repo', repo)
+            harness.git(repo, 'init', '-q')
+            harness.git(repo, 'add', '-A')
+            harness.git(repo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'base')
+            harness.git(repo, 'tag', 'base')
+            (repo / 'app.py').write_text(code)
+            for name, body in tests.items():
+                (repo / name).write_text(body)
+            rows.append(json.dumps({'case': 'cx', 'arm': arm, 'trial': 1, 'status': 'ok'}))
+        (res / 'results.jsonl').write_text('\n'.join(rows) + '\n')
+        with redirect_stdout(io.StringIO()):
+            harness.crosstest(argparse.Namespace(results=[str(res)], cases=str(cases_dir), case=None, private=False))
+        got = {(r['from'], r['on']): (r['files'], r['valid'], r['catches'])
+               for r in json.loads((res / 'crosstest.json').read_text())}
+        self.assertEqual(got, {('A #1', 'B #1'): (1, 2, ['test_a.A.test_neg']), ('B #1', 'A #1'): (1, 0, [])})
+        self.assertIn('| cx | A #1 | B #1 | 1 | 2 | `test_a.A.test_neg` |', (res / 'crosstest.md').read_text())
 
     def test_baseline_cache(self):
         cases_dir = self.root / 'cases'

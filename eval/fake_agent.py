@@ -4,6 +4,7 @@
 It plays each part from what it is given:
   claude + "Working alone" system prompt   the baseline: apply the solution and commit; on --resume, push
   claude + "wires the workflow" prompt     the orchestrator: drive the installed pipeline.py to CLEAN and push
+                                           (with "Single-review mode": stop after the first repair, no push)
   claude with a builder brief on stdin     the builder: apply the solution, then checks.py, round.py, ticket.py
   codex with a review brief on stdin       the reviewer: write a CLEAN verdict for the snapshot it was given
 
@@ -111,12 +112,14 @@ def run_line(line):
     return sh([os.path.expanduser(a) for a in shlex.split(line)])
 
 
-def orchestrator(ticket, mode, cfg):
+def orchestrator(ticket, mode, cfg, single=False, text=""):
     pipeline = [sys.executable, "-I", str(bin_path("pipeline.py"))]
     if not Path("/tmp", ticket, "pipeline.json").exists():
         sh([*pipeline, "init", "--ticket", ticket, "--base", "base", "--repo", ".", "--small"])
         Path("/tmp", ticket, "decisions.md").write_text("- D1. Implement SPEC.md without extra behavior.\n"
                                                         "No real run: the fake agent has no environment to run in.\n")
+    if not (Path("/tmp", ticket) / "ticket.md").exists():  # pipeline.py next stops until the ticket text is saved
+        Path("/tmp", ticket, "ticket.md").write_text(text)
     for _ in range(8):
         p = subprocess.run([*pipeline, "next", "--ticket", ticket], capture_output=True, text=True, check=False)
         lines = p.stdout.splitlines()
@@ -126,6 +129,11 @@ def orchestrator(ticket, mode, cfg):
             sys.exit(f"fake orchestrator: pipeline stopped:\n{p.stdout}{p.stderr}")
         out = run_line(lines[1])
         task = re.search(r"^dispatch id: (\S+)", out, re.MULTILINE)[1]
+        if single and lines[0].startswith("NEXT: repair"):  # the one repair is done: commit it and stop
+            if sh(["git", "status", "--porcelain"]).strip():
+                sh(["git", "add", "-A"])
+                sh(["git", "commit", "-qm", "fix(fixture): apply the one repair"])
+            return result("Stopped after one repair.", cost=cfg.get("cost_usd", 0))
         if lines[0].startswith("NEXT: build"):
             sh([*pipeline, "set", "--ticket", ticket, "--task", task, "--builder", f"dispatch:{task}", "--repo", "."])
         elif lines[0].startswith("NEXT: review"):
@@ -215,7 +223,7 @@ def main():
             sh(["git", "commit", "-qm", "fix(fixture): apply reference solution"])
         return result("Applied the reference solution.", cost=cfg.get("cost_usd", 0))
     if "wires the workflow" in system:
-        return orchestrator(re.search(r"EVAL-\d+", system)[0], mode, cfg)
+        return orchestrator(re.search(r"EVAL-\d+", system)[0], mode, cfg, "Single-review mode" in system, stdin)
     if field(stdin, "Ticket"):
         return builder(stdin, case, cfg)
     sys.exit("fake agent: no part matches this call")
