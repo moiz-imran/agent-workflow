@@ -784,6 +784,7 @@ def baseline_cache_key(case, trial_num, args):
         "live": bool(args.live),
         "claude_model": args.claude_model,
         "claude_effort": args.claude_effort,
+        "tools": worker.TOOLS,
         "max_turns": args.max_turns,
         "minutes": args.minutes,
         "quality_cmd": args.quality_cmd,

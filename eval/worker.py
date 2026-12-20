@@ -19,7 +19,8 @@ import sys
 import time
 from pathlib import Path
 
-TOOLS = ["Read", "Edit", "Write", "Glob", "Grep", "Bash(python3:*)", "Bash(git:*)"]
+# Full Bash: a narrower list blocked venv pythons and cat, so builders could not run tests.
+TOOLS = ["Read", "Edit", "Write", "Glob", "Grep", "Bash"]
 
 
 def claude_argv(model, effort, resume=None, env=None):

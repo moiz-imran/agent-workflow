@@ -730,6 +730,13 @@ class EvalTests(unittest.TestCase):
         _, r5 = run_once([])
         self.assertFalse(r5.get('cached'))
 
+        args = argparse.Namespace(live=True, claude_model='m', claude_effort='e', max_turns=1, minutes=1,
+                                  quality_cmd='', checkpoint=False)
+        case = {'id': 'c_cache', 'dir': cases_dir / 'c_cache'}
+        key = harness.baseline_cache_key(case, 1, args)
+        with patch.object(worker, 'TOOLS', ['Read']):
+            self.assertNotEqual(harness.baseline_cache_key(case, 1, args), key)
+
     def test_grade_import_error_unittest(self):
         for grade_cmd in ('python3 -B -m unittest discover -v', 'python3 -B -m unittest discover -s tests -v'):
             with self.subTest(grade=grade_cmd):
