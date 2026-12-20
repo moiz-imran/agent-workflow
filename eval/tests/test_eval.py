@@ -87,6 +87,22 @@ class EvalTests(unittest.TestCase):
         (d / 'new').write_text('n')
         self.assertEqual((s0 != s1, s1 == s2, worker.state(d) != s2), (True, True, True))
 
+    def test_hidden_score(self):
+        def row(f2p, p2p, status='ok', solved=False):
+            return {'status': status, 'tests': {'solved': solved, 'fail_to_pass': f2p, 'pass_to_pass': p2p}}
+        # Fewer broken existing tests beats more task tests passed.
+        self.assertGreater(harness.hidden_score(row(9, 100)), harness.hidden_score(row(10, 53)))
+        self.assertGreater(harness.hidden_score(row(10, 100)), harness.hidden_score(row(9, 100)))
+        self.assertGreater(harness.hidden_score(row(0, 0, solved=True)), harness.hidden_score(row(10, 100)))
+        self.assertIsNone(harness.hidden_score(row(10, 100, status='usage limit')))
+        self.assertIsNotNone(harness.hidden_score(row(10, 100, status='timeout')))
+        rows = [{'case': 'c', 'trial': 1, 'arm': 'baseline', **row(10, 53)},
+                {'case': 'c', 'trial': 1, 'arm': 'workflow@.', **row(9, 100)},
+                {'case': 'd', 'trial': 1, 'arm': 'baseline', **row(9, 100)},
+                {'case': 'd', 'trial': 1, 'arm': 'workflow@.', **row(10, 100, status='usage limit')}]
+        st = harness.stats.paired_sign_test(rows, 'baseline', 'workflow@.', harness.hidden_score)
+        self.assertEqual((st['wins'], st['losses'], st['ties']), (1, 0, 0))
+
     def test_usage(self):
         text = 'bad\n' + json.dumps({'type': 'turn.completed', 'usage': {'input_tokens': 3}})
         self.assertEqual(worker.codex_usage(text + '\n' + text), {'input_tokens': 6})

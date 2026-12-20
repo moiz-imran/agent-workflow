@@ -873,10 +873,14 @@ def trial_codex_calls(row):
 
 
 def hidden_score(row):
+    """Paired score: solved first, then existing tests kept, then task tests passed.
+
+    A usage-limit stop says nothing about the arm, so it is left out. Timeouts and turn limits count.
+    """
     t = row.get("tests")
-    if not t:
+    if not t or row.get("status") == "usage limit":
         return None
-    return (1 if t.get("solved") else 0, t.get("fail_to_pass", 0), t.get("pass_to_pass", 0))
+    return (1 if t.get("solved") else 0, t.get("pass_to_pass", 0), t.get("fail_to_pass", 0))
 
 
 def defect_score(row):
