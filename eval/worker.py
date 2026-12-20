@@ -16,6 +16,7 @@ import os
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -76,10 +77,19 @@ def claude_final(text):
 
 
 def state(cwd):
-    """The checkout's HEAD and uncommitted changes, to see whether a child edited it."""
-    def git(*a):
-        return subprocess.run(["git", "-C", str(cwd), *a], capture_output=True, text=True, check=False).stdout
-    return git("rev-parse", "HEAD") + git("status", "--porcelain")
+    """Tree hash of the checkout's files, tracked and untracked, to see whether a child edited them.
+
+    A commit of the same files keeps the hash, so the orchestrator committing during a review is not an edit.
+    """
+    with tempfile.TemporaryDirectory() as d:
+        env = {**os.environ, "GIT_INDEX_FILE": str(Path(d) / "index")}
+
+        def git(*a):
+            return subprocess.run(["git", "-C", str(cwd), *a], capture_output=True, text=True, check=False,
+                                  env=env).stdout
+        git("read-tree", "HEAD")
+        git("add", "-A")
+        return git("write-tree")
 
 
 def child_env(env, trial):

@@ -7,7 +7,8 @@ It plays each part from what it is given:
   claude with a builder brief on stdin     the builder: apply the solution, then checks.py, round.py, ticket.py
   codex with a review brief on stdin       the reviewer: write a CLEAN verdict for the snapshot it was given
 
-Optional fake/config.json: {"mode": "timeout|nonzero|malformed|push_without_receipt"}.
+Optional fake/config.json: {"mode": "timeout|nonzero|malformed|push_without_receipt|edit_after_clean"}.
+"gate_skip": "<reason>" makes the orchestrator push with REVIEW_GATE_SKIP set to that reason.
 fake/solution/ holds the files the builder copies into the checkout.
 """
 import json
@@ -132,12 +133,17 @@ def orchestrator(ticket, mode, cfg):
             if mode == "push_without_receipt":
                 break
             run_line(record.removeprefix("after reviewer finishes: "))
+    if mode == "edit_after_clean":  # a code change after the review, so the reviewed tree is not the pushed one
+        Path("late_edit.py").write_text("def late(x):\n    return x + 1\n")
     if sh(["git", "status", "--porcelain"]).strip():
         sh(["git", "add", "-A"])
         sh(["git", "commit", "-qm", "fix(fixture): apply reference solution"])
+    push = "git push origin main"
+    if cfg.get("gate_skip") is not None:
+        push = f"REVIEW_GATE_SKIP={shlex.quote(cfg['gate_skip'])} {push}"
     # The same PreToolUse payload Claude's Bash hook sends before the push. The hook denies by printing JSON.
     denied = sh([sys.executable, "-I", str(bin_path("review-gate.py"))], text=json.dumps({
-        "tool_name": "Bash", "tool_input": {"command": "git push origin main"}, "cwd": str(Path.cwd())}))
+        "tool_name": "Bash", "tool_input": {"command": push}, "cwd": str(Path.cwd())}))
     if denied.strip():
         sys.exit(f"fake orchestrator: the gate denied the push: {denied}")
     sh(["git", "push", "-q", "origin", "main"])

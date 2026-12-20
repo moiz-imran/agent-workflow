@@ -341,7 +341,7 @@ def system_prompt(name, args, **fill):
     for k, v in fill.items():
         text = text.replace(f"__{k}__", v)
     # Agents plan better when they know the budget the harness enforces.
-    return text + f"\n- Limits: {args.minutes} minutes of wall-clock time and {args.max_turns} turns. Commit and push before either runs out.\n"
+    return text + f"\n- Limits: {args.minutes} minutes of wall-clock time and {args.max_turns} turns. Commit and push before either runs out, but not while a worker runs.\n"
 
 
 def orchestrator_argv(args, system, resume=None, env=None):
@@ -1218,6 +1218,13 @@ def run_repro(cwd, command, env, timeout=120):
     return rc, out
 
 
+# A test that never loaded or ran proves nothing about the arm. Covers unittest and pytest output.
+# shortcut: a mistake inside the test body (a NameError) still counts as a failure, the reference run catches most.
+NOT_RUN = re.compile(r"unittest\.loader\._FailedTest|Failed to import test module|^Ran 0 tests\b|ERROR collecting"
+                     r"|errors? during collection|no tests ran|fixture '[^']+' not found|ERROR: file or directory not found",
+                     re.MULTILINE)
+
+
 def format_repro_cmd(template, rel, trial_dir):
     cmd = template.replace("{trial}", str(trial_dir))
     quoted = shlex.quote(rel)
@@ -1227,7 +1234,7 @@ def format_repro_cmd(template, rel, trial_dir):
 def verify_defect(claim, case, arm_repo, ref_repo, trial_dir):
     """Verify a claimed defect by running its test on the arm's repo and on the reference.
 
-    Returns (True, verified_record) when the test fails on the arm and passes on the reference,
+    Returns (True, verified_record) when the test runs and fails on the arm and passes on the reference,
     or (False, unverified_record) with the rejection reason otherwise.
     """
     sev = str(claim.get("severity") or "should_fix").strip().lower().replace("-", "_")
@@ -1256,11 +1263,13 @@ def verify_defect(claim, case, arm_repo, ref_repo, trial_dir):
         shutil.copytree(arm_repo, arm_copy, ignore=shutil.ignore_patterns(".git"), symlinks=True)
         (arm_copy / rel).parent.mkdir(parents=True, exist_ok=True)
         (arm_copy / rel).write_text(code)
-        arm_rc, _ = run_repro(arm_copy, cmd, env)
+        arm_rc, arm_out = run_repro(arm_copy, cmd, env)
         if arm_rc == "timeout":
             return False, {**info, "reason": "test timed out on arm", "arm_exit": arm_rc}
         if arm_rc == 0:
             return False, {**info, "reason": "test passed on arm", "arm_exit": arm_rc}
+        if NOT_RUN.search(arm_out):
+            return False, {**info, "reason": "test did not load or run on arm", "arm_exit": arm_rc}
         ref_copy = tmp / "ref"
         shutil.copytree(ref_repo, ref_copy, ignore=shutil.ignore_patterns(".git"), symlinks=True)
         (ref_copy / rel).parent.mkdir(parents=True, exist_ok=True)

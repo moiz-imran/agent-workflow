@@ -68,6 +68,25 @@ class EvalTests(unittest.TestCase):
             log.write_text('{"result": "You hit your 5-hour limit, resets 2am"}')
             self.assertTrue(harness.hit_usage_limit(Path(d) / "missing.jsonl", log))
 
+    def test_checkout_state_ignores_commits(self):
+        d = self.root / 'state_repo'
+        d.mkdir()
+
+        def g(*a):
+            subprocess.run(['git', '-C', str(d), '-c', 'user.name=e', '-c', 'user.email=e@e', *a],
+                           check=True, capture_output=True)
+        g('init', '-q')
+        (d / 'a').write_text('1')
+        g('add', 'a')
+        g('commit', '-qm', 'x')
+        s0 = worker.state(d)
+        (d / 'a').write_text('2')
+        s1 = worker.state(d)
+        g('commit', '-qam', 'y')  # the same files, committed: not an edit
+        s2 = worker.state(d)
+        (d / 'new').write_text('n')
+        self.assertEqual((s0 != s1, s1 == s2, worker.state(d) != s2), (True, True, True))
+
     def test_usage(self):
         text = 'bad\n' + json.dumps({'type': 'turn.completed', 'usage': {'input_tokens': 3}})
         self.assertEqual(worker.codex_usage(text + '\n' + text), {'input_tokens': 6})
@@ -272,14 +291,32 @@ class EvalTests(unittest.TestCase):
             self.assertIn('Limits:', text)
         self.assertIn('EVAL-1', harness.system_prompt('workflow.md', options(), TICKET='EVAL-1'))
 
-    def test_push_without_receipt_is_blocked(self):
+    def test_gate_scenarios(self):
+        """The push gate against an orchestrator that misbehaves, through the real installed workflow.
+
+        Approval checks in pipeline.py and ticket.py are in bin/test_pipeline.py and bin/test_tools.py.
+        """
+        scenarios = [  # name, fake config, pushed, review rounds, gate skips logged
+            ('reviewed tree pushes', {}, True, 1, 0),
+            ('push without review is blocked', {'mode': 'push_without_receipt'}, False, 0, 0),
+            ('edit after CLEAN is blocked', {'mode': 'edit_after_clean'}, False, 1, 0),
+            ('skip with the user\'s reason pushes and is logged',
+             {'mode': 'push_without_receipt', 'gate_skip': 'user approved a hotfix'}, True, 0, 1),
+            ('skip without a reason is blocked', {'mode': 'push_without_receipt', 'gate_skip': '1'}, False, 0, 0),
+        ]
         case = harness.load_cases(['task-invoice-po'])[0]
-        shutil.copytree(case['dir'] / 'fake', self.root / 'case')
-        (self.root / 'case' / 'config.json').write_text('{"mode":"push_without_receipt"}')
-        row = harness.task_trial(case, 'workflow@.', self.root, options())
-        self.assertNotEqual(row['status'], 'ok')  # the gate hook refused the push
-        self.assertFalse(row['pushed'])
-        self.assertEqual(row['facts']['review_rounds'], 0)
+        for i, (name, cfg, pushed, rounds, skips) in enumerate(scenarios):
+            with self.subTest(name):
+                trial = self.root / f'gate-{i}'
+                trial.mkdir()
+                shutil.copytree(case['dir'] / 'fake', trial / 'case')
+                (trial / 'case' / 'config.json').write_text(json.dumps(cfg))
+                row = harness.task_trial(case, 'workflow@.', trial, options())
+                f = row['facts']
+                self.assertEqual((row['pushed'], f['review_rounds'], f['gate_skips']), (pushed, rounds, skips), row)
+                self.assertEqual(row['status'] == 'ok', pushed)  # a refused push ends the trial with an error
+                if not pushed:
+                    self.assertIn('the gate denied the push', (trial / 'logs' / 'claude.err').read_text())
 
     def _clean_sub_env(self, **extra):
         env = {k: v for k, v in os.environ.items() if k not in ('EVAL_CASES', 'EVAL_CACHE')}
@@ -485,6 +522,15 @@ class EvalTests(unittest.TestCase):
                          '    def test_neg(self): self.assertEqual(calc(-1), 0)\n',
         }, case, arm_repo, ref, tdir)
         self.assertTrue(ok, item)
+        # A test that fails to import on the arm is not a reproduction, even when it passes on the reference.
+        ok, item = harness.verify_defect({
+            'severity': 'blocking', 'file': 'app.py', 'defect': 'import only', 'scenario': 'x',
+            'test_path': 'tests_repro/test_imp.py',
+            'test_code': 'import unittest\ntry:\n    from app import calc\nexcept ImportError:\n    pass\n'
+                         'import os\nif open("app.py").read().strip().endswith("x * 2"):\n'
+                         '    import no_such_module\nclass T(unittest.TestCase):\n    def test_ok(self): pass\n',
+        }, case, arm_repo, ref, tdir)
+        self.assertEqual((ok, item['reason']), (False, 'test did not load or run on arm'))
 
     def test_judge_unparsed_and_usage_limit(self):
         case = self._make_judge_case('c_err')
