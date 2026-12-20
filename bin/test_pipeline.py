@@ -158,9 +158,18 @@ def main():
                 raise AssertionError("stale round should fail")
             except SystemExit as e:
                 assert "stale review completion" in str(e), e
+            # the reviewer writes its verdict to the canonical path; that alone does not make the round recorded
+            canon2 = folder / "demo-repo-round-2-verdict.json"
+            shutil.copy(v2_omit, canon2)
+            try:
+                P.record_review(ticket, repo, 2, canon2, folder)
+                raise AssertionError("stale round should fail even at the canonical path")
+            except SystemExit as e:
+                assert "stale review completion" in str(e), e
+            canon2.unlink()
             (folder / "demo-repo-round-3-expected.json").unlink()
             # triage: a requirement finding can't be dropped without user approval
-            v2t = folder / "v2-triage-verdict.json"
+            v2t = folder / "demo-repo-round-2-verdict.json"  # where the reviewer writes it, so triage must still work
             v2t.write_text(json.dumps({"snapshot": tree, "review_type": "full", "status": "FINDINGS", "blocking": 2, "should_fix": 1,
                                        "findings": [{"id": "F2", "severity": "Blocking", "file": "a.py:1", "summary": "no export",
                                                      "requirement": True},
@@ -173,13 +182,21 @@ def main():
                 raise AssertionError("dropping a requirement finding needs approval")
             except SystemExit as e:
                 assert "Approved by user" in str(e), e
+            for reason in ("Not approved by user (user unavailable)", "never approved by user 2026-12-13",
+                           "Approved by user", "Unapproved by user 2026-12-13"):
+                tri.write_text(json.dumps([{"id": "F2", "action": "drop", "evidence": "spec.md:3", "reason": reason}]))
+                try:
+                    P.record_review(ticket, repo, 2, v2t, folder, tri)
+                    raise AssertionError(f"approval accepted from {reason!r}")
+                except SystemExit as e:
+                    assert "Approved by user" in str(e), e
             tri.write_text(json.dumps([{"id": "F1", "action": "drop", "evidence": "a.py:1", "reason": "old finding"}]))
             try:
                 P.record_review(ticket, repo, 2, v2t, folder, tri)
                 raise AssertionError("triage covers only this round's findings")
             except SystemExit as e:
                 assert "of this round" in str(e), e
-            tri.write_text(json.dumps([{"id": "F2", "action": "drop", "evidence": "decisions.md:4", "reason": "Approved by user 2026-12-13"},
+            tri.write_text(json.dumps([{"id": "F2", "action": "drop", "evidence": "decisions.md:4", "reason": "Out of scope. Approved by user 2026-12-13"},
                                        {"id": "F3", "action": "keep"}]))
             assert P.record_review(ticket, repo, 2, v2t, folder, tri) == 0
             led = (folder / "demo-repo-review-ledger.md").read_text()

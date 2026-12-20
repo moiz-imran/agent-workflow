@@ -80,6 +80,8 @@ READ = {"builder": f"Read only these sections of {PLAYBOOK}: Roles, After implem
         "planner": f"Read only these sections of {PLAYBOOK}: Roles, Scratch files, Before coding. The rest is the orchestrator's."}
 ROUND_STATUS = {"CLEAN", "FINDINGS", "NEEDS_DECISION", "DELTA_PASS", "INCOMPLETE"}
 REQUIRED = ("blocking", "should-fix")
+# shortcut: trusts the orchestrator's text, so a false claim still passes; store approvals outside its reach to enforce
+APPROVED = re.compile(r"(?<!not )(?<!never )(?<!n't )\bapproved by user \d{4}-\d{2}-\d{2}\b", re.IGNORECASE)
 LATE_ROUND = 4  # from this round on, a new finding in code no repair touched is required only when Blocking
 # A repair this big, or one that touches a file an earlier repair changed, gets a delta review first.
 DELTA_LINES, DELTA_FILES = 50, 3
@@ -507,7 +509,7 @@ def apply_triage(v, triage):
 
     The orchestrator may keep, downgrade or drop each required finding this round raised. Older findings
     stay with the reviewers. Downgrade and drop need evidence and a reason. A requirement finding needs
-    "Approved by user" in the reason."""
+    "Approved by user <YYYY-MM-DD>" in the reason, not negated."""
     findings = [dict(f) for f in v.get("findings") or []]
     by_id = {str(f.get("id")): f for f in findings}
     blocking, should_fix = int(v.get("blocking") or 0), int(v.get("should_fix") or 0)
@@ -528,9 +530,9 @@ def apply_triage(v, triage):
         reason, evidence = str(t.get("reason") or "").strip(), str(t.get("evidence") or "").strip()
         if not (reason and evidence):
             sys.exit(f"record-review refused: triage {action} of {fid} needs 'evidence' (path:line) and 'reason'")
-        if f.get("requirement") and "approved by user" not in reason.lower():
+        if f.get("requirement") and not APPROVED.search(reason):
             sys.exit(f"record-review refused: {fid} says a requirement is missing or narrowed; "
-                     "dropping or downgrading it needs 'Approved by user <date>' in the reason")
+                     "dropping or downgrading it needs 'Approved by user <YYYY-MM-DD>' in the reason")
         new = "dropped" if action == "drop" else str(t.get("severity") or "")
         if action == "downgrade" and (new.lower() not in ("should-fix", "minor", "nit")
                                       or new.lower() == old.lower()):
@@ -589,13 +591,13 @@ def _reconcile_prior(v, prev_open):
     return closed_ids
 
 
-def _check_expected(folder, name, round_num, v, rtype, tree, canonical_exists):
+def _check_expected(folder, name, round_num, v, rtype, tree, recorded):
     """Validate verdict against dispatched expected review identity and reject stale completions."""
     dispatched = []
     for p in folder.glob(f"{name}-round-*-expected.json"):
         if m := re.search(r"-round-(\d+)-expected\.json$", p.name):
             dispatched.append(int(m[1]))
-    if dispatched and max(dispatched) > round_num and not canonical_exists:
+    if dispatched and max(dispatched) > round_num and not recorded:
         sys.exit(f"record-review refused: stale review completion for round {round_num} (round {max(dispatched)} already dispatched)")
     exp_path = folder / f"{name}-round-{round_num}-expected.json"
     if not exp_path.exists():
@@ -667,11 +669,6 @@ def _record_review_locked(ticket, repo, name, round_num, verdict_path, folder, t
     t_norm = json.dumps(triage, sort_keys=True, indent=2) + "\n"
     if triage_file.exists() and triage_file.read_text() != t_norm:
         sys.exit(f"record-review refused: conflicting triage already recorded at {triage_file}")
-    if canonical_exists and triage and not triage_file.exists():
-        sys.exit(f"record-review refused: round {round_num} was recorded without triage")
-
-    # Validate against dispatched expected identity (prevents slice-as-integration replay and stale completions)
-    exp_scope = _check_expected(folder, name, round_num, v, rtype, tree, canonical_exists)
 
     # Check outcomes.csv for an existing row on this round (outcomes.py writes to /tmp/<ticket>)
     outcomes_dir = folder if (folder / "outcomes.csv").exists() else Path("/tmp") / ticket
@@ -680,11 +677,18 @@ def _record_review_locked(ticket, repo, name, round_num, verdict_path, folder, t
         er = existing_rows[-1]
         if not (tree.startswith(er[4]) or er[4].startswith(tree[:12])):
             sys.exit(f"record-review refused: conflicting outcome already recorded for {name} round {round_num}")
-
-    # Reconcile previously open findings BEFORE appending this round (prevents CLEAN marker from hiding them)
     ledger = folder / f"{name}-review-ledger.md"
     ledger_text = ledger.read_text() if ledger.exists() else ""
     already_in_ledger = bool(re.search(rf"^## Round {round_num}\b", ledger_text, re.MULTILINE))
+    # The reviewer writes its verdict to the canonical path, so only a ledger round or an outcome row means recorded
+    recorded = bool(existing_rows) or already_in_ledger
+    if recorded and triage and not triage_file.exists():
+        sys.exit(f"record-review refused: round {round_num} was recorded without triage")
+
+    # Validate against dispatched expected identity (prevents slice-as-integration replay and stale completions)
+    exp_scope = _check_expected(folder, name, round_num, v, rtype, tree, recorded)
+
+    # Reconcile previously open findings BEFORE appending this round (prevents CLEAN marker from hiding them)
     # On a retry, read the open findings as they stood before this round, so the same triage validates again
     m = re.search(rf"^## Round {round_num}\b", ledger_text, re.MULTILINE)
     prev_open = T.open_findings(ledger_text[:m.start() if m else len(ledger_text)]) if ledger_text else []
