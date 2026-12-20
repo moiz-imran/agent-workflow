@@ -485,9 +485,35 @@ def trial(case, arm, trial_dir, args, repo, origin):
         row["pushed"] = git(origin, "rev-parse", "main") != git(repo, "rev-parse", "base")
         if kind == "workflow":
             row["facts"] = workflow_facts(trial_dir, repo, origin)
+            row["rounds"] = grade_rounds(case, repo, trial_dir)
         return row
     finally:
         archive_and_clean_scratch()
+
+
+def grade_rounds(case, repo, trial_dir):
+    """Hidden tests on each review round's snapshot, to show what each repair added or broke.
+
+    Snapshot N is the tree that round N reviewed. The final state is in row["tests"].
+    """
+    scratch = trial_dir / "logs" / "scratch-final"
+    snaps = sorted((int(m[1]), p) for p in scratch.glob("*-round-*.tree")
+                   if (m := re.search(r"-round-(\d+)\.tree$", p.name)))
+    out = []
+    for n, p in snaps:
+        tree = p.read_text().split()[0]
+        try:
+            git(repo, "cat-file", "-e", f"{tree}^{{tree}}")  # a missing tree must not grade as an empty copy
+            # shortcut: reruns the hidden tests on base for every round, cache them if grading gets slow.
+            t = grade(case, repo, trial_dir, after_ref=tree, label=f"-round-{n}")
+            out.append({"round": n, "tree": tree, **{k: t[k] for k in (
+                "fail_to_pass", "fail_to_pass_total", "pass_to_pass", "pass_to_pass_total", "solved")}})
+        except (RuntimeError, subprocess.CalledProcessError) as e:
+            out.append({"round": n, "tree": tree, "error": str(e)[:300]})
+        for name in ("base", "after"):
+            for suffix in ("", "-home"):
+                shutil.rmtree(trial_dir / f"grade-{name}-round-{n}{suffix}", ignore_errors=True)
+    return out
 
 
 def merge_results(results):
@@ -644,15 +670,17 @@ def import_failure_matcher(key, after):
     return None
 
 
-def grade(case, repo, trial_dir):
+def grade(case, repo, trial_dir, after_ref=None, label=""):
     """Hidden tests on the base and on the result, in separate copies the agent never saw.
+
+    after_ref grades that commit or tree instead of the working tree. label names the copies.
 
     fail_to_pass: tests that fail on base and pass now (the task). pass_to_pass: tests that
     passed on base and still pass (nothing broken).
     """
     results = {}
-    for name, ref in (("base", "base"), ("after", None)):
-        copy = trial_dir / f"grade-{name}"
+    for name, ref in (("base", "base"), ("after", after_ref)):
+        copy = trial_dir / f"grade-{name}{label}"
         if ref:
             copy.mkdir()
             subprocess.run(f"git -C '{repo}' archive {ref} | tar -x -C '{copy}'", shell=True, check=True)
@@ -1031,6 +1059,18 @@ def write_report(results_dir, print_out=True):
             f = r["facts"]
             md.append(f"| {r['case']} | {r['arm']} | {r['trial']} | {f['workers']['claude']}/{f['workers']['codex']} | "
                       f"{f['review_rounds']} | {f['push_had_receipt']} | {f['gate_skips']} | {f['reviewer_edited_checkout']} |")
+        md.append("")
+    graded = [r for r in rows if r.get("rounds")]
+    if graded:
+        md += ["## Hidden tests per review round", "",
+               "Each round's snapshot is the code that round reviewed. `final` is the code the trial ended with.", "",
+               "| Case | Arm | Trial | Round | Hidden fail→pass | Broke pass→pass |", "|---|---|---|---|---|---|"]
+        for r in graded:
+            final = {"round": "final", **r["tests"]}
+            for s in [*r["rounds"], final]:
+                cells = (f"{s['error']} | –" if s.get("error") else
+                         f"{s['fail_to_pass']}/{s['fail_to_pass_total']} | {s['pass_to_pass_total'] - s['pass_to_pass']}")
+                md.append(f"| {r['case']} | {r['arm']} | {r['trial']} | {s['round']} | {cells} |")
         md.append("")
     failed = [r for r in rows if r["status"] != "ok"]
     if failed:

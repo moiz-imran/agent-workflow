@@ -689,6 +689,13 @@ class EvalTests(unittest.TestCase):
         self.assertTrue(wf2['tests']['solved'] and wf2['pushed'], wf2)
         self.assertEqual(wf2['facts']['workers'], {'claude': 1, 'codex': 2})
         self.assertEqual((wf2['facts']['review_rounds'], wf2['facts']['statuses']), (2, ['FINDINGS', 'CLEAN']))
+        # Round 1 reviewed the broken checkpoint, round 2 the repair.
+        self.assertEqual([(s['round'], s['fail_to_pass'], s['solved']) for s in wf2['rounds']],
+                         [(1, 0, False), (2, 1, True)])
+        report = next(out2.glob('*/report.md')).read_text()
+        self.assertIn('## Hidden tests per review round', report)
+        self.assertIn('| ckpt-repair | workflow@. | 1 | 1 | 0/1 | 0 |', report)
+        self.assertFalse(list(out2.glob('*/*/grade-*-round-*')))
 
     def test_baseline_cache(self):
         cases_dir = self.root / 'cases'
