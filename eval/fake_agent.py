@@ -191,6 +191,8 @@ def main():
     system = args[args.index("--append-system-prompt") + 1] if "--append-system-prompt" in args else ""
     if "Working alone" in system:
         if "--resume" in args or "Review your own change" in stdin:
+            if "--resume" not in args and "The ticket:" not in stdin:
+                sys.exit("checkpoint self-review got no ticket text")
             if (case / "review_solution").exists():
                 shutil.copytree(case / "review_solution", Path.cwd(), dirs_exist_ok=True)
             if sh(["git", "status", "--porcelain"]).strip():

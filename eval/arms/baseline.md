@@ -2,6 +2,7 @@
 
 You are the only agent on this task. Work in the current repository.
 
-- Read SPEC.md and the code, make the change, and run the tests in the repo.
+- The ticket is the user's message. When the repo has a SPEC.md, read it too.
+- Read the code, make the change, and run the tests in the repo.
 - When you're done, commit your work. Do not push yet: you will get one more message first.
 - Use the Read, Glob and Grep tools to look at files.

@@ -381,7 +381,7 @@ def setup_workflow_checkpoint(case, trial_dir, repo, env, ticket, args):
     meta = json.loads(meta_file.read_text()) if meta_file.exists() else {}
     folder = SCRATCH / ticket
     (folder / "decisions.md").write_text(meta.get("decisions") or (
-        "- D1. Implement SPEC.md without extra behavior.\n"
+        "- D1. Implement the ticket without extra behavior.\n"
         "No real run: started from checkpoint.\n"
     ))
     (folder / f"{case['id']}-failure-modes.md").write_text(
@@ -449,8 +449,10 @@ def trial(case, arm, trial_dir, args, repo, origin):
         else:
             system = system_prompt("baseline.md", args)
             if use_ckpt:
+                # The saved build session is not resumed, so the review message carries the ticket.
                 status, seconds = run_proc(orchestrator_argv(args, system, None, env), repo, env,
-                                           (EVAL / "arms" / "self-review.md").read_text(), args.minutes * 60,
+                                           f"The ticket:\n\n{prompt}\n\n" + (EVAL / "arms" / "self-review.md").read_text(),
+                                           args.minutes * 60,
                                            logs / "claude-review.jsonl", logs / "claude-review.err")
                 results = [claude_result((logs / "claude-review.jsonl").read_text())]
             else:
