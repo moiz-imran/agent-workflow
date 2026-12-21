@@ -42,8 +42,11 @@ def main():
             (folder / "decisions.md").write_text("- Ask 1: keep them apart.\n")  # no approval yet
             assert phase() == (2, "ask"), phase()
             (folder / "decisions.md").write_text("- Ask 1: keep them apart. Approved by user 2026-12-21\n")
+            (folder / "plan-review.md").write_text("Ask 2 (reviewer): narrow the label grammar? Resolved by orchestrator as D1.\n")
+            assert phase() == (2, "ask"), phase()  # the reviewer's own form still needs the user
+            (folder / "decisions.md").write_text("- Ask 1: keep them apart. Approved by user 2026-12-21\n- Ask 2: no. Approved by user 2026-12-21\n")
             assert phase() == (0, "build"), phase()
-            (folder / "decisions.md").unlink()
+            (folder / "decisions.md").unlink(), (folder / "plan-review.md").unlink()
             (folder / "design.md").unlink(), (folder / "ticket.md").unlink()
             s["small"] = False
 

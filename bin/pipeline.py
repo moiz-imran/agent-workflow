@@ -14,7 +14,7 @@ It makes next's decision but writes nothing.
 init writes /tmp/<ticket>/pipeline.json. The orchestrator saves the ticket text as /tmp/<ticket>/ticket.md:
 next prints STOP until it exists, and every brief points to it. A --small ticket also STOPs before its
 first build until the orchestrator writes design.md. Any ticket STOPs before its first build while
-design.md, map.md, spec.md or plan-review.md has a '- Ask <n>:' line that decisions.md doesn't answer
+design.md, map.md, spec.md or plan-review.md has an 'Ask <n>' line that decisions.md doesn't answer
 with '- Ask <n>: <answer>. Approved by user <date>'. next reads the scratch folder (map.md, spec.md, plan-review.md,
 decisions.md, ledgers, outcomes.csv, checks receipts, saved rounds), prints the phase and why,
 writes that phase's brief to /tmp/<ticket>/briefs/ and prints the host command to run. A phase
@@ -77,7 +77,7 @@ def role(name, host=HOST):
 
 
 # The design check and the planner both list how a new step combines with existing steps on the same input.
-COMBINE = "For each existing step that works on the same input as a new step (such as an existing strip or normalisation), say whether the ticket settles how they combine: which runs first, and whether both apply. When it does not, write '- Ask <n>: <question>' with options and a recommendation. "
+COMBINE = "For each existing step that works on the same input as a new step (such as an existing strip or normalisation), say whether the ticket settles how they combine: which runs first, and whether both apply. For each one it settles, quote the ticket sentence. A quote settles it only when it names that step or its output: a general word such as 'normalisation' does not say whether a strip is part of it. When no quote settles it, write '- Ask <n>: <question>' with options and a recommendation. "
 PLAYBOOK = "~/agent-workflow/ticket-workflow.md"
 READ_ALL = f"Read {PLAYBOOK} first and follow your role in it."
 # Builders and planners read only their sections: the rest of the playbook is the orchestrator's.
@@ -308,7 +308,9 @@ def plan(ticket, folder, s, final, write=True):
             return 2, "plan-review", (
                 "run the plan review (playbook, Before coding step 3) against spec.md with a fresh subagent, "
                 "save plan-review.md, resolve any NEEDS_DECISION items in decisions.md, update spec.md, and confirm "
-                "any slice split with the user"), None, []
+                "any slice split with the user. The reviewer checks each combination row in spec.md: a row whose quote "
+                "does not name the existing step becomes a question. The reviewer writes each question for the user "
+                "as '- Ask <n>: <question>', numbered after the Ask lines in spec.md"), None, []
     b = builders(s)
     if s["small"] and not b and not (folder / "design.md").exists():  # small tickets skip spec.md, so check the design here
         return 2, "design", (f"no design.md: before the build, write {folder}/design.md. For each new step the ticket ties "
@@ -319,7 +321,7 @@ def plan(ticket, folder, s, final, write=True):
     dec = folder / "decisions.md"
     answered = T.approved_lines(dec.read_text(), "- Ask ") if dec.exists() else []
     asks = sorted({int(n) for f in ("design.md", "map.md", "spec.md", "plan-review.md") if (folder / f).exists()
-                   for n in re.findall(r"^\s*- Ask (\d+):", (folder / f).read_text(), re.MULTILINE)} - set(answered))
+                   for n in re.findall(r"^\s*(?:- )?Ask (\d+)\b", (folder / f).read_text(), re.MULTILINE)} - set(answered))
     if not b and asks:
         return 2, "ask", (f"open design questions ({', '.join(f'Ask {n}' for n in asks)}): ask the user each one with its "
                           f"options and recommendation, then add '- Ask <n>: <answer>. Approved by user <date>' to {dec}"), None, []
