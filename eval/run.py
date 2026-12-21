@@ -263,6 +263,32 @@ def install(ref, home, trial_dir, case, args):
     return sha
 
 
+def stop_reply(case, question):
+    """The first of the case's stop_replies whose `match` regex finds the question; a rule without one matches all."""
+    for rule in case.get("stop_replies") or []:
+        if re.search(rule.get("match") or "", question, re.IGNORECASE):
+            return rule["reply"]
+    return None
+
+
+PLAN_FILES = ("design.md", "map.md", "spec.md", "plan-review.md")
+
+
+def conflicts_found(case, trial_dir):
+    """Which known_conflicts the arm named in its planning files: every `match` regex must hit their text.
+
+    An arm without planning files (the baseline) finds none: it leaves no record from before the build.
+    shortcut: reads the files as the trial left them, so a later edit counts; snapshot them at the first build if that matters.
+    """
+    known = case.get("known_conflicts") or []
+    if not known:
+        return None
+    scratch = trial_dir / "logs" / "scratch-final"
+    text = "\n".join((scratch / f).read_text() for f in PLAN_FILES if (scratch / f).exists())
+    return {"known": len(known),
+            "found": [k["id"] for k in known if all(re.search(m, text, re.IGNORECASE) for m in k["match"])]}
+
+
 def planner(args):
     """(agent, model) from --planner AGENT:MODEL, or Nones for roles.toml's planner with --codex-model."""
     if not getattr(args, "planner", None):
@@ -372,10 +398,12 @@ def system_prompt(name, args, **fill):
 
 
 # The same reviewer, triage and repair brief as the workflow arm, without the loop.
+SINGLE_DONE = "Single review done."  # the single arm's planned end, which gets no scripted reply
 SINGLE_REVIEW = (
     "\n- Single-review mode: this trial allows one review round. Record and triage the round-1 verdict as usual. "
     "If it is CLEAN, push as usual. Otherwise dispatch the one repair that `pipeline.py next` gives. "
-    "When the builder finishes that repair, commit it and stop. Do not start another review round and do not push.\n"
+    "When the builder finishes that repair, commit it and stop. Do not start another review round and do not push. "
+    f"End that final message with the line `{SINGLE_DONE}`.\n"
 )
 
 
@@ -515,6 +543,22 @@ def trial(case, arm, trial_dir, args, repo, origin):
                                             logs / "claude-review.jsonl", logs / "claude-review.err")
                     seconds += more
                     results.append(claude_result((logs / "claude-review.jsonl").read_text()))
+        # A trial that ends unpushed with a question gets the case's scripted reply, as a user would answer.
+        row["stop_replies"] = []
+        last = logs / "claude-review.jsonl" if (logs / "claude-review.jsonl").exists() else logs / "claude.jsonl"
+        while (status == "ok" and len(row["stop_replies"]) < case.get("max_stop_replies", 2) and time.time() < deadline
+               and git(origin, "rev-parse", "main") == git(repo, "rev-parse", "base")):
+            session, final = worker.claude_final(last.read_text()) if last.exists() else (None, None)
+            question = (final or {}).get("result") or ""
+            reply = stop_reply(case, question)
+            if not session or (final or {}).get("subtype") != "success" or SINGLE_DONE in question or reply is None:
+                break
+            last = logs / f"claude-reply-{len(row['stop_replies']) + 1}.jsonl"
+            status, more = run_proc(orchestrator_argv(args, system, session, env), repo, env, reply,
+                                    max(1, deadline - time.time()), last, last.with_suffix(".err"))
+            seconds += more
+            results.append(claude_result(last.read_text()))
+            row["stop_replies"].append({"question": question[-1500:], "reply": reply})
         sweep_workers(trial_dir)
         result = merge_results(results)
         if status == "ok" and not result:
@@ -534,6 +578,7 @@ def trial(case, arm, trial_dir, args, repo, origin):
         row["tests"] = grade(case, repo, trial_dir)
         row["quality"] = quality(repo, args.quality_cmd)
         row["pushed"] = git(origin, "rev-parse", "main") != git(repo, "rev-parse", "base")
+        row["conflicts"] = conflicts_found(case, trial_dir)
         if kind in ("workflow", "single"):
             row["facts"] = workflow_facts(trial_dir, repo, origin)
             row["rounds"] = grade_rounds(case, repo, trial_dir)
@@ -1132,6 +1177,18 @@ def write_report(results_dir, print_out=True):
             f = r["facts"]
             md.append(f"| {r['case']} | {r['arm']} | {r['trial']} | {f['workers']['claude']}/{f['workers']['codex']} | "
                       f"{f['review_rounds']} | {f['push_had_receipt']} | {f['gate_skips']} | {f['reviewer_edited_checkout']} |")
+        md.append("")
+    delib = [r for r in rows if r.get("conflicts") or r.get("stop_replies")]
+    if delib:
+        md += ["## Deliberation", "",
+               ("Known conflicts: ties to existing code the case lists, named in the arm's planning files. "
+                "Stop replies: scripted answers to questions the arm stopped on."), "",
+               "| Case | Arm | Trial | Known conflicts found | Stop replies | Pushed |", "|---|---|---|---|---|---|"]
+        for r in delib:
+            c = r.get("conflicts")
+            found = f"{len(c['found'])}/{c['known']} {', '.join(c['found'])}".strip() if c else "–"
+            md.append(f"| {r['case']} | {r['arm']} | {r['trial']} | {found} | "
+                      f"{len(r.get('stop_replies') or [])} | {r.get('pushed')} |")
         md.append("")
     graded = [r for r in rows if r.get("rounds")]
     if graded:

@@ -10,7 +10,9 @@ It plays each part from what it is given:
   agy -p <planner brief>                   the planner: write map.md and spec.md
                                            ("Full mode" in the orchestrator's prompt: no --small, then plan review)
 
-Optional fake/config.json: {"mode": "timeout|nonzero|malformed|push_without_receipt|edit_after_clean"}.
+Optional fake/config.json: {"mode": "timeout|nonzero|malformed|push_without_receipt|edit_after_clean|ask_once"}.
+"ask_once": the orchestrator's first run ends with a question; on --resume (the scripted reply) it carries on.
+"design": "<text>" is what the orchestrator writes to design.md.
 "gate_skip": "<reason>" makes the orchestrator push with REVIEW_GATE_SKIP set to that reason.
 fake/solution/ holds the files the builder copies into the checkout.
 """
@@ -124,8 +126,10 @@ def planner(brief):
                                                     "usage": {"input_tokens": 300, "output_tokens": 90}}}))
 
 
-def orchestrator(ticket, mode, cfg, single=False, text="", full=False):
+def orchestrator(ticket, mode, cfg, single=False, text="", full=False, resumed=False):
     pipeline = [sys.executable, "-I", str(bin_path("pipeline.py"))]
+    if mode == "ask_once" and not resumed:
+        return result("Which option do you want? 1 or 2?", cost=cfg.get("cost_usd", 0))
     if not Path("/tmp", ticket, "pipeline.json").exists():
         sh([*pipeline, "init", "--ticket", ticket, "--base", "base", "--repo", ".", *([] if full else ["--small"])])
         Path("/tmp", ticket, "decisions.md").write_text("- D1. Implement SPEC.md without extra behavior.\n"
@@ -133,7 +137,7 @@ def orchestrator(ticket, mode, cfg, single=False, text="", full=False):
     if not (Path("/tmp", ticket) / "ticket.md").exists():  # pipeline.py next stops until the ticket text is saved
         Path("/tmp", ticket, "ticket.md").write_text(text)
     if not full and not (Path("/tmp", ticket) / "design.md").exists():  # a --small ticket needs it before its first build
-        Path("/tmp", ticket, "design.md").write_text("No ties to existing code\n")
+        Path("/tmp", ticket, "design.md").write_text(cfg.get("design", "No ties to existing code") + "\n")
     for _ in range(8):
         p = subprocess.run([*pipeline, "next", "--ticket", ticket], capture_output=True, text=True, check=False)
         lines = p.stdout.splitlines()
@@ -150,7 +154,7 @@ def orchestrator(ticket, mode, cfg, single=False, text="", full=False):
             if sh(["git", "status", "--porcelain"]).strip():
                 sh(["git", "add", "-A"])
                 sh(["git", "commit", "-qm", "fix(fixture): apply the one repair"])
-            return result("Stopped after one repair.", cost=cfg.get("cost_usd", 0))
+            return result("Stopped after one repair.\nSingle review done.", cost=cfg.get("cost_usd", 0))
         if lines[0].startswith("NEXT: build"):
             sh([*pipeline, "set", "--ticket", ticket, "--task", task, "--builder", f"dispatch:{task}", "--repo", "."])
         elif lines[0].startswith("NEXT: review"):
@@ -243,7 +247,7 @@ def main():
         return result("Applied the reference solution.", cost=cfg.get("cost_usd", 0))
     if "wires the workflow" in system:
         return orchestrator(re.search(r"EVAL-\d+", system)[0], mode, cfg, "Single-review mode" in system, stdin,
-                            "Full mode" in system)
+                            "Full mode" in system, "--resume" in args)
     if field(stdin, "Ticket"):
         return builder(stdin, case, cfg)
     sys.exit("fake agent: no part matches this call")

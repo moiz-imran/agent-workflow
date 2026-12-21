@@ -419,6 +419,33 @@ class EvalTests(unittest.TestCase):
         self.assertIn("don't combine", bad.stderr)
         self.assertEqual(worker.agy_final('x\n{"event":"init","init":{"conversation_id":"c"}}'), ('c', None))
 
+    def test_stop_reply_and_known_conflicts(self):
+        # The orchestrator stops with a question; the case's scripted reply resumes it, and it pushes.
+        cases_dir = self.root / 'cases'
+        shutil.copytree(EVAL / 'cases' / 'task-invoice-po', cases_dir / 'ask')
+        meta = json.loads((cases_dir / 'ask' / 'case.json').read_text())
+        meta.update(stop_replies=[{'match': 'no such question', 'reply': 'wrong'}, {'reply': '1, approved.'}],
+                    known_conflicts=[{'id': 'K1', 'match': ['create_invoice', 'flat list']},
+                                     {'id': 'K2', 'match': ['export_csv']}])
+        (cases_dir / 'ask' / 'case.json').write_text(json.dumps(meta))
+        (cases_dir / 'ask' / 'fake' / 'config.json').write_text(json.dumps(
+            {'mode': 'ask_once', 'design': 'create_invoice (app.py:3) returns a flat list.'}))
+        env = self._clean_sub_env()
+        result = subprocess.run([sys.executable, '-B', str(EVAL / 'run.py'), 'run', '--arm', 'workflow@.', '--arm',
+                                 'baseline', '--cases', str(cases_dir), '--case', 'ask', '--repeats', '1', '--no-cache',
+                                 '--output', str(self.root / 'out')], check=False, capture_output=True, text=True, env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        output = next((self.root / 'out').glob('*/results.jsonl'))
+        rows = {r['arm']: r for r in map(json.loads, output.read_text().splitlines())}
+        wf = rows['workflow@.']
+        self.assertEqual((wf['status'], wf['pushed']), ('ok', True), wf)
+        self.assertEqual([x['reply'] for x in wf['stop_replies']], ['1, approved.'])
+        self.assertIn('Which option', wf['stop_replies'][0]['question'])
+        self.assertEqual(wf['conflicts'], {'known': 2, 'found': ['K1']})
+        self.assertEqual((rows['baseline']['stop_replies'], rows['baseline']['conflicts']), ([], {'known': 2, 'found': []}))
+        self.assertIn('| ask | workflow@. | 1 | 1/2 K1 | 1 | True |', output.with_name('report.md').read_text())
+        self.assertIsNone(harness.stop_reply({'stop_replies': [{'match': 'x', 'reply': 'y'}]}, 'no'))
+
     def test_parse_defects(self):
         self.assertEqual(harness.parse_defects('{"defects": []}'), [])
         fenced = 'Here:\n```json\n{"defects": [{"file": "a.py"}]}\n```'

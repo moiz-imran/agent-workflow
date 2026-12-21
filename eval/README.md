@@ -98,6 +98,13 @@ To add a public fixture case, create `cases/<id>/` with:
 - `fake/solution/`: the files the fake builder copies (or `reference.diff` for imported cases).
 - `checkpoint/`: optional saved builder commit (`change.diff`, `files/`, and optional `meta.json`) used when `--checkpoint` is passed.
 
+`case.json` can also score deliberation:
+
+- `known_conflicts`: ties between the ticket and existing code that a careful plan names before the build. Each entry has an `id`, a `note` and `match`, a list of regexes. A conflict counts as found when every regex matches the arm's planning files (`design.md`, `map.md`, `spec.md`, `plan-review.md`). The baseline writes no planning files, so it finds none. The score shows that the arm wrote the conflict down, not that its code handles it.
+- `stop_replies`: scripted user answers. When a trial ends unpushed, its last message is the question. The harness sends the reply of the first entry whose `match` regex finds that question (an entry without `match` matches every question), then resumes the trial. `max_stop_replies` caps the replies (default 2). The single arm's planned stop gets no reply. A reply that differs from what the real user would choose changes the outcome, so write replies from the merged PR where you can.
+
+`report.md` shows both scores in its Deliberation table. A change to `case.json` changes the baseline cache key, so the next baseline trial runs again.
+
 Public fixtures can be memorised. Small samples describe, they do not prove. Fake agents approximate the CLIs' output formats. They do not test a real CLI installation.
 
 ## Results on a production codebase
