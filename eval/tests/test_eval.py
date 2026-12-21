@@ -445,6 +445,10 @@ class EvalTests(unittest.TestCase):
         self.assertEqual((rows['baseline']['stop_replies'], rows['baseline']['conflicts']), ([], {'known': 2, 'found': []}))
         self.assertIn('| ask | workflow@. | 1 | 1/2 K1 | 1 | True |', output.with_name('report.md').read_text())
         self.assertIsNone(harness.stop_reply({'stop_replies': [{'match': 'x', 'reply': 'y'}]}, 'no'))
+        rules = {'stop_replies': [{'match': 'citation', 'reply': 'once'}, {'reply': 'fallback'}]}
+        self.assertEqual(harness.stop_reply(rules, 'citation?'), 'once')
+        self.assertEqual(harness.stop_reply(rules, 'citationCode again?', ['once']), 'fallback')
+        self.assertEqual(harness.stop_reply(rules, 'more?', ['once', 'fallback']), 'fallback')
 
     def test_parse_defects(self):
         self.assertEqual(harness.parse_defects('{"defects": []}'), [])

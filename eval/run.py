@@ -263,9 +263,13 @@ def install(ref, home, trial_dir, case, args):
     return sha
 
 
-def stop_reply(case, question):
-    """The first of the case's stop_replies whose `match` regex finds the question; a rule without one matches all."""
+def stop_reply(case, question, used=()):
+    """The first of the case's stop_replies whose `match` regex finds the question; a rule without one matches all.
+
+    A rule with `match` answers one question per trial: a follow-up that repeats its words falls through to the next rule."""
     for rule in case.get("stop_replies") or []:
+        if rule.get("match") and rule["reply"] in used:
+            continue
         if re.search(rule.get("match") or "", question, re.IGNORECASE):
             return rule["reply"]
     return None
@@ -550,7 +554,7 @@ def trial(case, arm, trial_dir, args, repo, origin):
                and git(origin, "rev-parse", "main") == git(repo, "rev-parse", "base")):
             session, final = worker.claude_final(last.read_text()) if last.exists() else (None, None)
             question = (final or {}).get("result") or ""
-            reply = stop_reply(case, question)
+            reply = stop_reply(case, question, [r["reply"] for r in row["stop_replies"]])
             if not session or (final or {}).get("subtype") != "success" or SINGLE_DONE in question or reply is None:
                 break
             last = logs / f"claude-reply-{len(row['stop_replies']) + 1}.jsonl"
