@@ -36,6 +36,14 @@ def main():
             assert phase() == (2, "design"), phase()
             (folder / "design.md").write_text("No ties to existing code\n")
             assert phase() == (0, "build") and f"Design check: {folder}/design.md" in P.plan(ticket, folder, s, False)[4]
+            # a combination the ticket leaves open stops the build until the user answers it
+            (folder / "design.md").write_text("- Ask 1: run the label strip before the citation strip? Recommend: keep them apart.\n")
+            assert phase() == (2, "ask") and "Ask 1" in P.plan(ticket, folder, s, False)[2], phase()
+            (folder / "decisions.md").write_text("- Ask 1: keep them apart.\n")  # no approval yet
+            assert phase() == (2, "ask"), phase()
+            (folder / "decisions.md").write_text("- Ask 1: keep them apart. Approved by user 2026-12-21\n")
+            assert phase() == (0, "build"), phase()
+            (folder / "decisions.md").unlink()
             (folder / "design.md").unlink(), (folder / "ticket.md").unlink()
             s["small"] = False
 

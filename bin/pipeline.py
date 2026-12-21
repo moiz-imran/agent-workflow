@@ -13,7 +13,9 @@ It makes next's decision but writes nothing.
 
 init writes /tmp/<ticket>/pipeline.json. The orchestrator saves the ticket text as /tmp/<ticket>/ticket.md:
 next prints STOP until it exists, and every brief points to it. A --small ticket also STOPs before its
-first build until the orchestrator writes design.md. next reads the scratch folder (map.md, spec.md, plan-review.md,
+first build until the orchestrator writes design.md. Any ticket STOPs before its first build while
+design.md, map.md, spec.md or plan-review.md has a '- Ask <n>:' line that decisions.md doesn't answer
+with '- Ask <n>: <answer>. Approved by user <date>'. next reads the scratch folder (map.md, spec.md, plan-review.md,
 decisions.md, ledgers, outcomes.csv, checks receipts, saved rounds), prints the phase and why,
 writes that phase's brief to /tmp/<ticket>/briefs/ and prints the host command to run. A phase
 that needs the orchestrator or the user (plan review, NEEDS_DECISION, a recurring finding) prints
@@ -74,6 +76,8 @@ def role(name, host=HOST):
                                 model=r["model"], effort=effort)
 
 
+# The design check and the planner both list how a new step combines with existing steps on the same input.
+COMBINE = "For each existing step that works on the same input as a new step (such as an existing strip or normalisation), say whether the ticket settles how they combine: which runs first, and whether both apply. When it does not, write '- Ask <n>: <question>' with options and a recommendation. "
 PLAYBOOK = "~/agent-workflow/ticket-workflow.md"
 READ_ALL = f"Read {PLAYBOOK} first and follow your role in it."
 # Builders and planners read only their sections: the rest of the playbook is the orchestrator's.
@@ -296,7 +300,7 @@ def plan(ticket, folder, s, final, write=True):
              ">500 lines, or distinct schema/logic/rollout layers)—an ordered dependent slice plan where each slice "
              "compiles and passes checks.py on its own. End map.md (and call out in spec.md) with NEEDS_DECISION "
              "items only for consequential product, contract, security, migration or scope questions; follow existing "
-             "codebase conventions for minor reversible UI copy, labels and layout.")]
+             "codebase conventions for minor reversible UI copy, labels and layout. In spec.md, " + COMBINE)]
     if m.exists() or (folder / "spec.md").exists():
         if unmarked := T.unmarked_rows(folder):
             return 2, "map", f"{unmarked} fieldrefs rows are unmarked; send them back to the planner", None, []
@@ -310,7 +314,15 @@ def plan(ticket, folder, s, final, write=True):
         return 2, "design", (f"no design.md: before the build, write {folder}/design.md. For each new step the ticket ties "
                              "to existing code (\"after\", \"on top of\", \"the same as\"), name that code (path:line), the form of "
                              "its output, and whether the new step can work on it. When it can't, record the plan in decisions.md "
-                             "or return NEEDS_DECISION. Write 'No ties to existing code' when there are none."), None, []
+                             "or return NEEDS_DECISION. " + COMBINE + "Write 'No ties to existing code' when there are none."), None, []
+    # A combination the ticket leaves open goes to the user before the build, not to repeated review rounds.
+    dec = folder / "decisions.md"
+    answered = T.approved_lines(dec.read_text(), "- Ask ") if dec.exists() else []
+    asks = sorted({int(n) for f in ("design.md", "map.md", "spec.md", "plan-review.md") if (folder / f).exists()
+                   for n in re.findall(r"^\s*- Ask (\d+):", (folder / f).read_text(), re.MULTILINE)} - set(answered))
+    if not b and asks:
+        return 2, "ask", (f"open design questions ({', '.join(f'Ask {n}' for n in asks)}): ask the user each one with its "
+                          f"options and recommendation, then add '- Ask <n>: <answer>. Approved by user <date>' to {dec}"), None, []
     states = {r: last_status(folder, r) for r in s["repos"]}
     todo = [r for r in s["repos"] if not repo_done(folder, r, states[r], s)]
     if not todo and all(pushed(r) for r in s["repos"]):
