@@ -120,6 +120,8 @@ def orchestrator(ticket, mode, cfg, single=False, text=""):
                                                         "No real run: the fake agent has no environment to run in.\n")
     if not (Path("/tmp", ticket) / "ticket.md").exists():  # pipeline.py next stops until the ticket text is saved
         Path("/tmp", ticket, "ticket.md").write_text(text)
+    if not (Path("/tmp", ticket) / "design.md").exists():  # a --small ticket stops before its first build without it
+        Path("/tmp", ticket, "design.md").write_text("No ties to existing code\n")
     for _ in range(8):
         p = subprocess.run([*pipeline, "next", "--ticket", ticket], capture_output=True, text=True, check=False)
         lines = p.stdout.splitlines()

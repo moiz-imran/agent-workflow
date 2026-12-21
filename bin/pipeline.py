@@ -12,7 +12,8 @@ status prints JSON for the Ticket Board panel: every /tmp ticket's verdict, phas
 It makes next's decision but writes nothing.
 
 init writes /tmp/<ticket>/pipeline.json. The orchestrator saves the ticket text as /tmp/<ticket>/ticket.md:
-next prints STOP until it exists, and every brief points to it. next reads the scratch folder (map.md, spec.md, plan-review.md,
+next prints STOP until it exists, and every brief points to it. A --small ticket also STOPs before its
+first build until the orchestrator writes design.md. next reads the scratch folder (map.md, spec.md, plan-review.md,
 decisions.md, ledgers, outcomes.csv, checks receipts, saved rounds), prints the phase and why,
 writes that phase's brief to /tmp/<ticket>/briefs/ and prints the host command to run. A phase
 that needs the orchestrator or the user (plan review, NEEDS_DECISION, a recurring finding) prints
@@ -126,6 +127,7 @@ def start(p, title, agent, s, deps=True, checkout=None, host=HOST):
 def head(s, ticket, folder):
     return [f"Ticket: {ticket}", *[f"Checkout: {r}" for r in s["repos"]], *[f"Related: {r}" for r in s["related"]],
             f"Base: {s['base']}", f"Scratch: {folder}", f"Ticket text: {folder}/ticket.md (the requirements; read it first)",
+            *([f"Design check: {folder}/design.md"] if (folder / "design.md").exists() else []),
             f"Decisions in force: {', '.join(decisions(folder)) or 'none yet'}",
             READ_ALL,
             "Never sleep or poll for a worker. After you start one, end your turn and let the host deliver the result.", ""]
@@ -304,6 +306,11 @@ def plan(ticket, folder, s, final, write=True):
                 "save plan-review.md, resolve any NEEDS_DECISION items in decisions.md, update spec.md, and confirm "
                 "any slice split with the user"), None, []
     b = builders(s)
+    if s["small"] and not b and not (folder / "design.md").exists():  # small tickets skip spec.md, so check the design here
+        return 2, "design", (f"no design.md: before the build, write {folder}/design.md. For each new step the ticket ties "
+                             "to existing code (\"after\", \"on top of\", \"the same as\"), name that code (path:line), the form of "
+                             "its output, and whether the new step can work on it. When it can't, record the plan in decisions.md "
+                             "or return NEEDS_DECISION. Write 'No ties to existing code' when there are none."), None, []
     states = {r: last_status(folder, r) for r in s["repos"]}
     todo = [r for r in s["repos"] if not repo_done(folder, r, states[r], s)]
     if not todo and all(pushed(r) for r in s["repos"]):

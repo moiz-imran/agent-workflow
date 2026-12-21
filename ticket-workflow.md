@@ -38,6 +38,11 @@ One scratch directory per ticket, outside every repo: `/tmp/<ticket>/`. Never co
 
 - **`map.md`**: the read-only investigation handoff from the planner.
   - Skip it for a small ticket: one repo, the orchestrator can name the files to change and the check commands from the ticket and a quick read, and there is no open question. Put base, scope and checks straight into the briefs instead.
+- **`design.md`**: the design check for a small ticket, written by the orchestrator before the first build. `pipeline.py next` stops until it exists.
+  - A ticket can tie a new step to existing code with words such as "after", "on top of" or "the same as". For each such step, name that code (`path:line`) and the form of its output.
+  - Say whether the new step can work on that output. An example of a failure: the step needs line starts, but the existing code returns a flat list of words.
+  - When the step can't work on it, record the plan in `decisions.md` or return a `NEEDS_DECISION` item. Do not leave the choice to the builder.
+  - Write `No ties to existing code` when the ticket has none.
   - Otherwise it holds: pinned base SHAs; `path:line` evidence; current behaviour; a summary of the writers and readers of any stored data the ticket changes; options with a recommendation; exact check commands. It ends with the `NEEDS_DECISION` list.
   - `map.md` stays under 15 KB: every builder turn re-reads it.
   - **`map-fieldrefs.md`** holds the full writers and readers list (`path:line` each). It starts from `python3 -I ~/agent-workflow/bin/fieldrefs.py --field <camelName> --field <snake_name> <repo> [<repo> …]`, run for each stored field the ticket changes (both the camelCase and snake_case spellings) across every affected repo. The planner brief asks for it. Every row is marked writer, reader or not relevant, with a reason. A row listed as "too common" is checked by hand. Builders grep this file and don't read it whole.
@@ -62,7 +67,7 @@ One scratch directory per ticket, outside every repo: `/tmp/<ticket>/`. Never co
 
 ## Before coding
 
-Skip this section for a small ticket without a `map.md`.
+Skip this section for a small ticket without a `map.md`. Write `design.md` (Scratch files) instead.
 
 1. Fetch any external design doc into `/tmp/<ticket>/`, then run the **planner** (`pipeline.py next`) to explore the codebase and write `/tmp/<ticket>/map.md`, `/tmp/<ticket>/map-fieldrefs.md` and `/tmp/<ticket>/spec.md` (under 15 KB) in one pass, with frozen contracts and—when the change is large—an ordered slice plan.
 2. Confirm every row of the fieldrefs checklist is marked (`cat /tmp/<ticket>/map*.md | grep -c -- '- \[ \]'` prints 0).

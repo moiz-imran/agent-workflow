@@ -30,6 +30,14 @@ def main():
             (repo / "a.py").write_text("x = 2\n")
             s = {"base": "main", "repos": [str(repo)], "related": [], "small": False}
             phase = lambda **k: P.plan(ticket, folder, s, k.get("final", False))[:2]
+            # a small ticket skips spec.md, so its first build waits for the design check
+            (folder / "ticket.md").write_text("Add followers.\n")
+            s["small"] = True
+            assert phase() == (2, "design"), phase()
+            (folder / "design.md").write_text("No ties to existing code\n")
+            assert phase() == (0, "build") and f"Design check: {folder}/design.md" in P.plan(ticket, folder, s, False)[4]
+            (folder / "design.md").unlink(), (folder / "ticket.md").unlink()
+            s["small"] = False
 
             assert phase() == (2, "ticket"), phase()  # no worker starts before the ticket text is saved
             (folder / "ticket.md").write_text("Add followers.\n")
