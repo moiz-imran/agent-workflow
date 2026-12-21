@@ -371,6 +371,10 @@ def plan(ticket, folder, s, final, write=True):
         lines = reading(hr, "builder") + [
             f"Repair round {n} of {name}: {', '.join(f for f, _ in opened) or 'see the ledger'}. Ledger: {ledger}",
             f"Limit: the review stops at round {T.ROUND_CAP}. This is round {n}. Fix only the listed findings.",
+            ("When a finding names a cause, such as a step that runs at the wrong point or reads the wrong input, "
+             "move or change that step and test the reported examples against it. Do not add cases to the old step. "
+             "When the ticket covers a disputed input, implement what the ticket says, even if the rule gets wider. "
+             "When the ticket does not settle it, return a NEEDS_DECISION item instead of keeping the base behaviour."),
             ("Fix each finding's whole kind of bug, not only the reported case. Search the change for the same pattern, "
              "input shape or edge. Fix every instance and add a test for each one. List them in the repair note, and add "
              f"each new failure mode to {folder}/{name}-failure-modes.md. " + DOCS_SWEEP + "List the doc files you fixed in the repair note."),

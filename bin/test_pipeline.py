@@ -222,6 +222,7 @@ def main():
             code, ph, _, _, out = P.plan(ticket, folder, s, False)
             assert (code, ph) == (0, "repair") and "--to dispatch:b1" in out[0] and (folder / "briefs" / "repair-demo-repo-r1.md").exists(), out
             assert f"stops at round {T.ROUND_CAP}" in (folder / "briefs" / "repair-demo-repo-r1.md").read_text()
+            assert "When a finding names a cause" in (folder / "briefs" / "repair-demo-repo-r1.md").read_text()
 
             # a small repair goes straight to the final full review; a big one, or one that touches an earlier repair's file, gets a delta
             (folder / "demo-repo-round-2.tree").write_text(tree)

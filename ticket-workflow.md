@@ -101,14 +101,17 @@ Run step 3 again before coding any decision that adds a new mechanism mid-ticket
 
 ## Repairing findings
 
-1. Before repairing a finding, search the scope for the same kind of bug (the same pattern, input shape or edge). Fix every instance in that repair and add a test for each one. List the instances in the repair note, and add each new failure mode to `<repo>-failure-modes.md`.
-2. When a finding shows that new behaviour applies to an input it must not, make the new rule stricter.
-   - Do not add a new case or a wider pattern to the rule.
-   - When an input is unclear, keep the behaviour that the base code has.
-   - When a finding asks for wider coverage and you cannot add it without risk to the base behaviour, do not widen the rule. Return a `NEEDS_DECISION` item instead.
-3. Run `checks.py` (above); it picks the tests that touch the repair.
-4. Save the repair diff and new round snapshot with `round.py save` (writes `/tmp/<ticket>/<repo>-round-<n>.diff`).
-5. Run `pipeline.py next` to launch the next review, then record its verdict with `pipeline.py record-review`.
+1. When a finding names a cause, fix the cause. Examples of a cause: a step runs at the wrong point, or reads the wrong input (such as raw text before the existing normalisation).
+   - Move or change that step. Then test the reported examples against the changed step.
+   - Do not add more cases or patterns to the old step. That fixes only the examples, and the next review finds more.
+2. Before repairing a finding, search the scope for the same kind of bug (the same pattern, input shape or edge). Fix every instance in that repair and add a test for each one. List the instances in the repair note, and add each new failure mode to `<repo>-failure-modes.md`.
+3. The ticket decides which inputs the new behaviour covers. The base code does not decide. For each input that a finding disputes, the orchestrator reads the ticket text and the existing code the ticket names:
+   - When the ticket covers the input, implement what the ticket says, even if the rule gets wider.
+   - When the ticket excludes the input, make the new rule stricter.
+   - When the ticket does not settle it, return a `NEEDS_DECISION` item. Do not choose the base behaviour without asking.
+4. Run `checks.py` (above); it picks the tests that touch the repair.
+5. Save the repair diff and new round snapshot with `round.py save` (writes `/tmp/<ticket>/<repo>-round-<n>.diff`).
+6. Run `pipeline.py next` to launch the next review, then record its verdict with `pipeline.py record-review`.
 
 `pipeline.py next` picks the review type from the saved repair diff:
 - A repair over 50 changed lines or 3 files, or one that changes a file an earlier repair changed, gets a delta review first. A delta reviews only the repair. A delta with required findings comes back as `FINDINGS` or `NEEDS_DECISION`. A clean delta (`DELTA_PASS`) leads to the final full review.
