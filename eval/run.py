@@ -1006,6 +1006,8 @@ def run(args):
     if args.full and args.checkpoint:
         sys.exit("--full and --checkpoint don't combine: a checkpoint trial starts as a small ticket at round 1")
     planner(args)
+    if args.repeats is None:  # a live trial spends real usage, so one trial unless asked
+        args.repeats = 1 if args.live else 3
     if args.live and not preflight(args):
         sys.exit("Preflight failed; nothing was run.")
     arms = [arm_label(a) for a in (args.arm or ["baseline", "workflow"])]
@@ -1845,7 +1847,7 @@ def main():
     sp.add_argument("--case", action="append", help="only this case (repeatable)")
     sp.add_argument("--cases", default=None, help="folder of cases (default: --private, $EVAL_CASES, or eval/cases)")
     sp.add_argument("--private", action="store_true", help="use private cases in $EVAL_CASES or ~/.agent-eval/cases")
-    sp.add_argument("--repeats", type=int, default=3)
+    sp.add_argument("--repeats", type=int, default=None, help="trials per case and arm (default 1 with --live, else 3)")
     sp.add_argument("--minutes", type=int, default=60, help="wall-clock limit per trial")
     sp.add_argument("--max-turns", type=int, default=150)
     sp.add_argument("--checkpoint", action="store_true", help="start both arms from each case's checkpoint/ commit")

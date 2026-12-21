@@ -14,7 +14,7 @@ It makes next's decision but writes nothing.
 init writes /tmp/<ticket>/pipeline.json. The orchestrator saves the ticket text as /tmp/<ticket>/ticket.md:
 next prints STOP until it exists, and every brief points to it. A --small ticket also STOPs before its
 first build until the orchestrator writes design.md. Any ticket STOPs before its first build while
-design.md, map.md, spec.md or plan-review.md has an 'Ask <n>' line that decisions.md doesn't answer
+design.md, map.md, spec.md or plan-review.md has (or once had: pipeline.json keeps it) an 'Ask <n>' line that decisions.md doesn't answer
 with '- Ask <n>: <answer>. Approved by user <date>'. next reads the scratch folder (map.md, spec.md, plan-review.md,
 decisions.md, ledgers, outcomes.csv, checks receipts, saved rounds), prints the phase and why,
 writes that phase's brief to /tmp/<ticket>/briefs/ and prints the host command to run. A phase
@@ -320,11 +320,21 @@ def plan(ticket, folder, s, final, write=True):
     # A combination the ticket leaves open goes to the user before the build, not to repeated review rounds.
     dec = folder / "decisions.md"
     answered = T.approved_lines(dec.read_text(), "- Ask ") if dec.exists() else []
-    asks = sorted({int(n) for f in ("design.md", "map.md", "spec.md", "plan-review.md") if (folder / f).exists()
-                   for n in re.findall(r"^\s*(?:- )?Ask (\d+)\b", (folder / f).read_text(), re.MULTILINE)} - set(answered))
+    # pipeline.json keeps every Ask once seen, so renaming or deleting the line doesn't clear it
+    seen = {int(n): q.strip() for n, q in (s.get("asks") or {}).items()}
+    for f in ("design.md", "map.md", "spec.md", "plan-review.md"):
+        if (folder / f).exists():
+            for n, q in re.findall(r"^\s*(?:- )?Ask (\d+)\b(.*)", (folder / f).read_text(), re.MULTILINE):
+                seen.setdefault(int(n), q.strip(" :*")[:200])
+    if write and seen != {int(n): q for n, q in (s.get("asks") or {}).items()}:
+        s["asks"] = {str(n): q for n, q in sorted(seen.items())}
+        (folder / "pipeline.json").write_text(json.dumps(s, indent=1))
+    asks = sorted(set(seen) - set(answered))
     if not b and asks:
-        return 2, "ask", (f"open design questions ({', '.join(f'Ask {n}' for n in asks)}): ask the user each one with its "
-                          f"options and recommendation, then add '- Ask <n>: <answer>. Approved by user <date>' to {dec}"), None, []
+        return 2, "ask", (f"open design questions ({'; '.join(f'Ask {n}: {seen[n]}' for n in asks)}): ask the user each one "
+                          "with its options and recommendation. Record an answer only for an Ask the user's reply names: "
+                          "a general 'Approved' does not answer an Ask it doesn't name, so ask that one again. Then add "
+                          f"'- Ask <n>: <answer>. Approved by user <date>' to {dec}"), None, []
     states = {r: last_status(folder, r) for r in s["repos"]}
     todo = [r for r in s["repos"] if not repo_done(folder, r, states[r], s)]
     if not todo and all(pushed(r) for r in s["repos"]):

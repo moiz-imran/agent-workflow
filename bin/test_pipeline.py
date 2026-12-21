@@ -44,9 +44,13 @@ def main():
             (folder / "decisions.md").write_text("- Ask 1: keep them apart. Approved by user 2026-12-21\n")
             (folder / "plan-review.md").write_text("Ask 2 (reviewer): narrow the label grammar? Resolved by orchestrator as D1.\n")
             assert phase() == (2, "ask"), phase()  # the reviewer's own form still needs the user
+            # renaming the Ask doesn't clear it: pipeline.json kept it
+            (folder / "plan-review.md").write_text("Orchestrator note 2 (resolved as D1): narrow the label grammar?\n")
+            assert phase() == (2, "ask") and "narrow the label grammar" in P.plan(ticket, folder, s, False)[2], phase()
             (folder / "decisions.md").write_text("- Ask 1: keep them apart. Approved by user 2026-12-21\n- Ask 2: no. Approved by user 2026-12-21\n")
             assert phase() == (0, "build"), phase()
             (folder / "decisions.md").unlink(), (folder / "plan-review.md").unlink()
+            s.pop("asks")
             (folder / "design.md").unlink(), (folder / "ticket.md").unlink()
             s["small"] = False
 
