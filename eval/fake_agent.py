@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Deterministic stand-in for the claude and codex CLIs. Never invokes a model.
+"""Deterministic stand-in for the claude, codex and agy CLIs. Never invokes a model.
 
 It plays each part from what it is given:
   claude + "Working alone" system prompt   the baseline: apply the solution and commit; on --resume, push
@@ -7,6 +7,8 @@ It plays each part from what it is given:
                                            (with "Single-review mode": stop after the first repair, no push)
   claude with a builder brief on stdin     the builder: apply the solution, then checks.py, round.py, ticket.py
   codex with a review brief on stdin       the reviewer: write a CLEAN verdict for the snapshot it was given
+  agy -p <planner brief>                   the planner: write map.md and spec.md
+                                           ("Full mode" in the orchestrator's prompt: no --small, then plan review)
 
 Optional fake/config.json: {"mode": "timeout|nonzero|malformed|push_without_receipt|edit_after_clean"}.
 "gate_skip": "<reason>" makes the orchestrator push with REVIEW_GATE_SKIP set to that reason.
@@ -112,21 +114,34 @@ def run_line(line):
     return sh([os.path.expanduser(a) for a in shlex.split(line)])
 
 
-def orchestrator(ticket, mode, cfg, single=False, text=""):
+def planner(brief):
+    folder = Path("/tmp", field(brief, "Ticket"))
+    (folder / "map.md").write_text("- The fake planner read the checkout.\n")
+    (folder / "spec.md").write_text("Implement SPEC.md without extra behavior.\n")
+    print(json.dumps({"event": "init", "init": {"conversation_id": "fake-conv"}}))
+    print(json.dumps({"event": "result", "result": {"conversation_id": "fake-conv", "status": "SUCCESS",
+                                                    "response": "Wrote map.md and spec.md.", "num_turns": 2,
+                                                    "usage": {"input_tokens": 300, "output_tokens": 90}}}))
+
+
+def orchestrator(ticket, mode, cfg, single=False, text="", full=False):
     pipeline = [sys.executable, "-I", str(bin_path("pipeline.py"))]
     if not Path("/tmp", ticket, "pipeline.json").exists():
-        sh([*pipeline, "init", "--ticket", ticket, "--base", "base", "--repo", ".", "--small"])
+        sh([*pipeline, "init", "--ticket", ticket, "--base", "base", "--repo", ".", *([] if full else ["--small"])])
         Path("/tmp", ticket, "decisions.md").write_text("- D1. Implement SPEC.md without extra behavior.\n"
                                                         "No real run: the fake agent has no environment to run in.\n")
     if not (Path("/tmp", ticket) / "ticket.md").exists():  # pipeline.py next stops until the ticket text is saved
         Path("/tmp", ticket, "ticket.md").write_text(text)
-    if not (Path("/tmp", ticket) / "design.md").exists():  # a --small ticket stops before its first build without it
+    if not full and not (Path("/tmp", ticket) / "design.md").exists():  # a --small ticket needs it before its first build
         Path("/tmp", ticket, "design.md").write_text("No ties to existing code\n")
     for _ in range(8):
         p = subprocess.run([*pipeline, "next", "--ticket", ticket], capture_output=True, text=True, check=False)
         lines = p.stdout.splitlines()
         if p.returncode == 3:
             break
+        if p.returncode == 2 and full and "plan-review" in lines[0]:  # the Agent-tool plan review, done in place
+            Path("/tmp", ticket, "plan-review.md").write_text("No gaps found.\n")
+            continue
         if p.returncode != 0:
             sys.exit(f"fake orchestrator: pipeline stopped:\n{p.stdout}{p.stderr}")
         out = run_line(lines[1])
@@ -200,8 +215,10 @@ def main():
         return
     if provider == "codex":
         return reviewer(stdin, Path(args[args.index("-o") + 1]), cfg)
+    if provider == "agy":
+        return planner(args[args.index("-p") + 1])
     if provider != "claude":
-        sys.exit("expected claude, codex or gh")
+        sys.exit("expected claude, codex, agy or gh")
     if "reproduction test" in stdin:
         return defect_judge(case, cfg)
     system = args[args.index("--append-system-prompt") + 1] if "--append-system-prompt" in args else ""
@@ -225,7 +242,8 @@ def main():
             sh(["git", "commit", "-qm", "fix(fixture): apply reference solution"])
         return result("Applied the reference solution.", cost=cfg.get("cost_usd", 0))
     if "wires the workflow" in system:
-        return orchestrator(re.search(r"EVAL-\d+", system)[0], mode, cfg, "Single-review mode" in system, stdin)
+        return orchestrator(re.search(r"EVAL-\d+", system)[0], mode, cfg, "Single-review mode" in system, stdin,
+                            "Full mode" in system)
     if field(stdin, "Ticket"):
         return builder(stdin, case, cfg)
     sys.exit("fake agent: no part matches this call")

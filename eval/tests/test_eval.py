@@ -308,6 +308,14 @@ class EvalTests(unittest.TestCase):
         roles = load_toml(home / 'agent-workflow' / 'bin' / 'roles.toml')
         self.assertIn(str(trial / 'bin' / 'worker.py'), roles['host']['start'])
         self.assertEqual((roles['reviewer']['model'], roles['builder']['model']), ('m', 'fake'))
+        home2 = self.root / 'home2'
+        (home2 / '.claude').mkdir(parents=True)
+        (home2 / '.codex').mkdir()
+        harness.install('HEAD', home2, trial, case, argparse.Namespace(**{**vars(options()), 'planner': 'antigravity:neon'}))
+        local = load_toml(home2 / 'agent-workflow' / 'bin' / 'roles.local.toml')
+        for r in ('planner', 'investigator'):
+            self.assertEqual((local[r]['agent'], local[r]['model'], local[r]['effort']), ('antigravity', 'neon', ''))
+        self.assertNotIn('agent', local['reviewer'])
         checks = load_toml(home / 'agent-workflow' / 'bin' / 'checks.toml')
         self.assertEqual(checks[case['id']], case['checks'])
         ticket = load_toml(home / 'agent-workflow' / 'bin' / 'gates.toml')['ticket']  # archive() leaves real tickets alone
@@ -387,6 +395,29 @@ class EvalTests(unittest.TestCase):
         rmd = output.with_name('report.md').read_text()
         self.assertIn('## Verified defects', rmd)
         self.assertIn('## Paired comparison', rmd)
+
+    def test_full_mode_with_agy_planner(self):
+        # --full skips --small, so the planner runs. It is agy here, and its call is logged with its usage.
+        env = self._clean_sub_env()
+        result = subprocess.run([sys.executable, '-B', str(EVAL / 'run.py'), 'run', '--arm', 'workflow@.', '--full',
+                                 '--planner', 'antigravity:neon', '--case', 'task-invoice-po', '--repeats', '1',
+                                 '--output', str(self.root)], check=False, capture_output=True, text=True, env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        output = next(self.root.glob('*/results.jsonl'))
+        row = json.loads(output.read_text().splitlines()[0])
+        self.assertEqual((row['status'], row['pushed']), ('ok', True), row)
+        self.assertEqual(row['facts']['workers'], {'claude': 1, 'codex': 1, 'antigravity': 1})
+        self.assertEqual(row['agy_usage'], {'input_tokens': 300, 'output_tokens': 90})
+        scratch = next(output.parent.glob('*-workflow@.-1/logs/scratch-final'))
+        self.assertFalse(json.loads((scratch / 'pipeline.json').read_text())['small'])
+        self.assertTrue((scratch / 'spec.md').exists() and not (scratch / 'design.md').exists())
+        roles = (next(output.parent.glob('*-workflow@.-1')) / 'home' / 'agent-workflow' / 'bin' / 'roles.local.toml')
+        if roles.exists():  # without --keep the home is gone
+            self.assertIn('agent = "antigravity"', roles.read_text())
+        bad = subprocess.run([sys.executable, '-B', str(EVAL / 'run.py'), 'run', '--full', '--checkpoint',
+                              '--output', str(self.root / 'x')], check=False, capture_output=True, text=True, env=env)
+        self.assertIn("don't combine", bad.stderr)
+        self.assertEqual(worker.agy_final('x\n{"event":"init","init":{"conversation_id":"c"}}'), ('c', None))
 
     def test_parse_defects(self):
         self.assertEqual(harness.parse_defects('{"defects": []}'), [])

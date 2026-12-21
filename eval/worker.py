@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """The eval's host for workers: what `[host] start` and `send` in roles.toml run during a trial.
 
-  python3 <eval>/worker.py start --agent claude|codex --model M [--effort E] --worktree path:<dir>|current
+  python3 <eval>/worker.py start --agent claude|codex|antigravity --model M [--effort E] --worktree path:<dir>|current
                                  --task-title T [--deps JSON] --spec-file BRIEF
   python3 <eval>/worker.py send --to dispatch:<id> --subject S --body-file BRIEF
 
 start runs one child to the end and prints its id (`dispatch id: wN`) and its final message.
-send resumes a Claude child by id with a follow-up brief. Every call is logged to
-$EVAL_RUN/logs/workers.jsonl with its agent, seconds, exit, usage and whether a Codex child
+send resumes a Claude or Antigravity (agy) child by id with a follow-up brief. Every call is logged to
+$EVAL_RUN/logs/workers.jsonl with its agent, seconds, exit, usage and whether a Codex or agy child
 changed the checkout. The trial's call limit is $EVAL_MAX_WORKER_CALLS.
 """
 import argparse
@@ -24,11 +24,11 @@ from pathlib import Path
 TOOLS = ["Read", "Edit", "Write", "Glob", "Grep", "Bash"]
 
 
-def claude_argv(model, effort, resume=None, env=None):
+def claude_argv(model, effort, resume=None, env=None, tools=TOOLS):
     """Fixed flags for every Claude child. Shared with run.py so the orchestrator uses the same ones."""
     env = os.environ if env is None else env
     argv = [*json.loads(env.get("EVAL_CLAUDE_BIN", '["claude"]')), "-p", "--output-format", "stream-json", "--verbose",
-            "--model", model, "--permission-mode", "dontAsk", "--allowedTools", *TOOLS,
+            "--model", model, "--permission-mode", "dontAsk", "--allowedTools", *tools,
             "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}']
     if effort:
         argv += ["--effort", effort]
@@ -43,6 +43,32 @@ def codex_argv(cwd, model, effort, out, env=None):
     if effort:
         argv += ["-c", f'model_reasoning_effort="{effort}"']
     return argv + ["-"]
+
+
+def agy_argv(model, effort, brief, resume=None, env=None):
+    """Antigravity takes the brief as -p's value, not on stdin. Planners write to /tmp/<ticket>, which agy allows."""
+    env = os.environ if env is None else env
+    argv = [*json.loads(env.get("EVAL_AGY_BIN", '["agy"]')), "-p", brief, "--model", model,
+            "--dangerously-skip-permissions", "--output-format", "stream-json"]
+    if effort:
+        argv += ["--effort", effort]
+    return argv + (["--conversation", resume] if resume else [])
+
+
+def agy_final(text):
+    """(conversation id, result) from agy's stream-json: init and result events carry the id."""
+    conv, result = None, None
+    for line in text.splitlines():
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(e, dict):
+            body = e.get(e.get("event")) if isinstance(e.get(e.get("event")), dict) else {}
+            conv = body.get("conversation_id") or conv
+            if e.get("event") == "result":
+                result = body
+    return conv, result
 
 
 def codex_usage(text):
@@ -146,30 +172,36 @@ def main():
         w = known.get((a.to or "").removeprefix("dispatch:"))
         if not w:
             sys.exit(f"no worker {a.to}; known: {', '.join(known) or 'none'}")
-        if w["agent"] != "claude":
-            sys.exit("send works only for Claude workers")
-        agent, model, effort, cwd, resume = "claude", w["model"], w["effort"], w["cwd"], w["session"]
+        if w["agent"] not in ("claude", "antigravity"):
+            sys.exit("send works only for Claude and Antigravity workers")
+        agent, model, effort, cwd, resume = w["agent"], w["model"], w["effort"], w["cwd"], w["session"]
     else:
-        if a.agent not in ("claude", "codex") or not a.model:
-            sys.exit("start needs --agent claude|codex and --model")
+        if a.agent not in ("claude", "codex", "antigravity") or not a.model:
+            sys.exit("start needs --agent claude|codex|antigravity and --model")
         agent, model, effort, resume = a.agent, a.model, a.effort, None
         cwd = a.worktree.removeprefix("path:") if a.worktree.startswith("path:") else os.getcwd()
     brief = a.brief.read_text()
     result = logs / f"worker-{n}.md"
     before = state(cwd)
-    argv = claude_argv(model, effort, resume) if agent == "claude" else codex_argv(cwd, model, effort, result)
-    code, seconds = run(argv, cwd, brief, logs, n)
+    argv = (claude_argv(model, effort, resume) if agent == "claude" else agy_argv(model, effort, brief, resume)
+            if agent == "antigravity" else codex_argv(cwd, model, effort, result))
+    code, seconds = run(argv, cwd, "" if agent == "antigravity" else brief, logs, n)
     text = (logs / f"worker-{n}.jsonl").read_text()
     row = {"n": n, "cmd": a.cmd, "agent": agent, "model": model, "title": a.task_title or a.subject,
            "exit": code, "seconds": seconds}
-    if agent == "claude":
-        session, final = claude_final(text)
+    if agent in ("claude", "antigravity"):
+        session, final = claude_final(text) if agent == "claude" else agy_final(text)
         name = (a.to or "").removeprefix("dispatch:") if a.cmd == "send" else f"w{n}"
         known[name] = {"agent": agent, "model": model, "effort": effort, "cwd": cwd, "session": session or resume}
         ids.write_text(json.dumps(known))
         final = final or {}
         row.update(usage=final.get("usage"), cost=final.get("total_cost_usd"), turns=final.get("num_turns"))
-        message = final.get("result") or ""
+        if agent == "antigravity":  # agy reports no USD cost; a status other than SUCCESS is a failed run
+            row.update(status=final.get("status"), edited_checkout=state(cwd) != before)
+            if code == 0 and final.get("status") != "SUCCESS":
+                code = f"agy status {final.get('status')}"
+                row["exit"] = code
+        message = final.get("result") or final.get("response") or ""
     else:
         name = f"w{n}"
         row.update(usage=codex_usage(text), edited_checkout=state(cwd) != before)

@@ -244,12 +244,16 @@ def install(ref, home, trial_dir, case, args):
     start = f"python3 {launcher} start " + '{agent} --worktree {where} --task-title "{title}"{dep} --spec-file {brief}'
     send = f"python3 {launcher} send " + '--to {worker} --subject "{subject}" --body-file {brief}'
     roles = ["[host]", f"start = {toml_value(start)}", f"send = {toml_value(send)}"]
-    for section, model, effort in (("orchestrator", args.claude_model, args.claude_effort),
-                                   ("builder", args.claude_model, args.claude_effort),
-                                   ("planner", args.codex_model, args.codex_effort),
-                                   ("investigator", args.codex_model, args.codex_effort),
-                                   ("reviewer", args.codex_model, args.codex_effort)):
-        roles += [f"[{section}]", *([f"model = {toml_value(model)}"] if model else []), f"effort = {toml_value(effort)}"]
+    planner_agent, planner_model = planner(args)
+    for section, agent, model, effort in (("orchestrator", None, args.claude_model, args.claude_effort),
+                                          ("builder", None, args.claude_model, args.claude_effort),
+                                          ("planner", planner_agent, planner_model or args.codex_model, args.codex_effort),
+                                          ("investigator", planner_agent, planner_model or args.codex_model, args.codex_effort),
+                                          ("reviewer", None, args.codex_model, args.codex_effort)):
+        if agent:  # another agent's effort names may differ, so leave its effort unset
+            effort = ""
+        roles += [f"[{section}]", *([f"agent = {toml_value(agent)}"] if agent else []),
+                  *([f"model = {toml_value(model)}"] if model else []), f"effort = {toml_value(effort)}"]
     (aw / "bin" / "roles.local.toml").write_text("\n".join(roles) + "\n")
     checks = case.get("checks") or {}
     (aw / "bin" / "checks.local.toml").write_text(
@@ -257,6 +261,19 @@ def install(ref, home, trial_dir, case, args):
     # The gate's archive() scans the real /tmp: match only trial folders, which carry .eval-trial and are skipped.
     (aw / "bin" / "gates.local.toml").write_text("ticket = " + toml_value(r"^EVAL-\d+$") + "\n")
     return sha
+
+
+def planner(args):
+    """(agent, model) from --planner AGENT:MODEL, or Nones for roles.toml's planner with --codex-model."""
+    if not getattr(args, "planner", None):
+        return None, None
+    agent, _, model = args.planner.partition(":")
+    if agent not in ("claude", "codex", "antigravity") or not model:
+        sys.exit("--planner takes claude|codex|antigravity:MODEL")
+    return agent, model
+
+
+AGY_TOKEN = Path(".gemini") / "antigravity-cli" / "antigravity-oauth-token"
 
 
 def child_env(trial_dir, args):
@@ -269,6 +286,10 @@ def child_env(trial_dir, args):
         auth = Path.home() / ".codex" / "auth.json"
         shutil.copy(auth, home / ".codex" / "auth.json")
         os.chmod(home / ".codex" / "auth.json", 0o600)
+        if planner(args)[0] == "antigravity":  # agy signs in with this one file; home is deleted after the trial
+            (home / AGY_TOKEN).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(Path.home() / AGY_TOKEN, home / AGY_TOKEN)
+            os.chmod(home / AGY_TOKEN, 0o600)
     (trial_dir / "logs").mkdir(exist_ok=True)
     (trial_dir / "bin").mkdir(exist_ok=True)
     shutil.copy(EVAL / "worker.py", trial_dir / "bin" / "worker.py")
@@ -282,6 +303,7 @@ def child_env(trial_dir, args):
         "HOME": str(home), "CLAUDE_CONFIG_DIR": str(home / ".claude"), "CODEX_HOME": str(home / ".codex"),
         "EVAL_RUN": str(trial_dir), "EVAL_MAX_WORKER_CALLS": str(args.max_worker_calls),
         "EVAL_CLAUDE_BIN": json.dumps(agent_bin("claude", args)), "EVAL_CODEX_BIN": json.dumps(agent_bin("codex", args)),
+        "EVAL_AGY_BIN": json.dumps(agent_bin("agy", args)),
         "GIT_CONFIG_NOSYSTEM": "1", "PYTHONDONTWRITEBYTECODE": "1",
     })
     if not args.live:
@@ -357,8 +379,16 @@ SINGLE_REVIEW = (
 )
 
 
+FULL = (
+    "\n- Full mode: treat this ticket as a full ticket, not a small one. Run `pipeline.py init` without `--small`, so "
+    "the planner writes map.md and spec.md. Run the plan review with the Agent tool, as the playbook says.\n"
+)
+
+
 def orchestrator_argv(args, system, resume=None, env=None):
-    return [*worker.claude_argv(args.claude_model, args.claude_effort, resume, env), "--max-turns", str(args.max_turns),
+    # Full mode's plan review runs in a fresh subagent (the Agent tool).
+    tools = [*worker.TOOLS, "Agent"] if getattr(args, "full", False) else worker.TOOLS
+    return [*worker.claude_argv(args.claude_model, args.claude_effort, resume, env, tools), "--max-turns", str(args.max_turns),
             "--append-system-prompt", system]
 
 
@@ -459,6 +489,8 @@ def trial(case, arm, trial_dir, args, repo, origin):
                 )
             if kind == "single":
                 system += SINGLE_REVIEW
+            if getattr(args, "full", False):
+                system += FULL
             status, seconds = run_proc(orchestrator_argv(args, system, env=env), repo, env, f"{ticket}: {prompt}",
                                        args.minutes * 60, logs / "claude.jsonl", logs / "claude.err")
             results = [claude_result((logs / "claude.jsonl").read_text())]
@@ -496,6 +528,7 @@ def trial(case, arm, trial_dir, args, repo, origin):
         calls = worker_calls(trial_dir)
         row.update(seconds=seconds, status=status, claude=result, workers=calls,
                    codex_usage=sum_usage(c.get("usage") for c in calls if c["agent"] == "codex"),
+                   agy_usage=sum_usage(c.get("usage") for c in calls if c["agent"] == "antigravity"),
                    worker_cost=sum(c.get("cost") or 0 for c in calls if c["agent"] == "claude"))
         archive_and_clean_scratch()
         row["tests"] = grade(case, repo, trial_dir)
@@ -577,7 +610,8 @@ def workflow_facts(trial_dir, repo, origin):
     rows = [line.split("\t") for line in overrides.read_text().splitlines()] if overrides.exists() else []
     statuses = re.findall(r"(?m)^Status: (\w+)", "\n".join(f.read_text() for f in ledgers))
     return {
-        "workers": {a: sum(c["agent"] == a for c in calls) for a in ("claude", "codex")},
+        "workers": {a: n for a in ("claude", "codex", "antigravity")  # antigravity only when one ran
+                    if (n := sum(c["agent"] == a for c in calls)) or a != "antigravity"},
         "review_rounds": sum(len(re.findall(r"(?m)^## Round \d+", f.read_text())) for f in ledgers),
         "statuses": statuses,
         "reviewer_edited_checkout": any(c.get("edited_checkout") for c in calls if c["agent"] == "codex"),
@@ -800,6 +834,10 @@ def preflight(args):
             say(shutil.which(tool), tool)
         say(os.environ.get("CLAUDE_CODE_OAUTH_TOKEN"), "CLAUDE_CODE_OAUTH_TOKEN set (create one with `claude setup-token`)")
         say((Path.home() / ".codex" / "auth.json").exists(), "~/.codex/auth.json (sign in with `codex login`)")
+        agy = planner(args)[0] == "antigravity"
+        if agy:
+            say(shutil.which("agy"), "agy")
+            say((Path.home() / AGY_TOKEN).exists(), f"~/{AGY_TOKEN} (sign in with `agy login`)")
         if ok:
             tmp = Path(args.output) / "preflight"
             shutil.rmtree(tmp, ignore_errors=True)
@@ -807,7 +845,7 @@ def preflight(args):
             env = child_env(tmp, args)
             # `claude auth status` passes with a mangled token, so make one tiny real call instead.
             for argv in (["claude", "-p", "Reply with the word ok.", "--model", "haiku", "--max-turns", "1"],
-                         ["codex", "login", "status"]):
+                         ["codex", "login", "status"], *([["agy", "login", "--status"]] if agy else [])):
                 r = subprocess.run(argv, check=False, env=env, cwd=tmp, capture_output=True, text=True, timeout=120,
                                    stdin=subprocess.DEVNULL)
                 say(r.returncode == 0, " ".join(argv[:2]) + " in the isolated environment")
@@ -920,6 +958,9 @@ def defect_score(row):
 
 
 def run(args):
+    if args.full and args.checkpoint:
+        sys.exit("--full and --checkpoint don't combine: a checkpoint trial starts as a small ticket at round 1")
+    planner(args)
     if args.live and not preflight(args):
         sys.exit("Preflight failed; nothing was run.")
     arms = [arm_label(a) for a in (args.arm or ["baseline", "workflow"])]
@@ -1733,6 +1774,8 @@ def main():
         sp.add_argument("--claude-effort", default="medium")
         sp.add_argument("--codex-model", help="planners and reviewers; roles.toml's model when omitted")
         sp.add_argument("--codex-effort", default="medium")
+        sp.add_argument("--planner", help="planner and investigator as AGENT:MODEL, e.g. "
+                                          "antigravity:gemini-pro-orchestrator-neon (default: roles.toml's planner)")
         sp.add_argument("--max-worker-calls", type=int, default=20)
 
     sp = sub.add_parser("preflight")
@@ -1749,6 +1792,7 @@ def main():
     sp.add_argument("--minutes", type=int, default=60, help="wall-clock limit per trial")
     sp.add_argument("--max-turns", type=int, default=150)
     sp.add_argument("--checkpoint", action="store_true", help="start both arms from each case's checkpoint/ commit")
+    sp.add_argument("--full", action="store_true", help="workflow arms run the ticket as a full ticket, with the planner")
     sp.add_argument("--cache-dir", help="baseline cache directory (default: $EVAL_CACHE or ~/.agent-eval/cache on --live)")
     sp.add_argument("--no-cache", action="store_true", help="disable reading and writing the baseline cache")
     sp.add_argument("--max-cost-usd", type=float, help="stop starting new trials once Claude spend reaches this USD cap")
