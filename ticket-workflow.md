@@ -95,7 +95,10 @@ Run step 3 again before coding any decision that adds a new mechanism mid-ticket
   - Keep a finding when you are unsure.
 
   The reviewer's verdict file stays unchanged. The ledger, the round status and `outcomes.csv` use the triaged severities. When no required finding remains, the round becomes `CLEAN` (full review) or `DELTA_PASS` (delta). The repair brief lists only the kept findings. The next reviewer sees the `triage:` lines and raises a dropped finding again only with new evidence. Copy each dropped or downgraded finding into the `pushback` list of `review-guide.json`.
-- `INCOMPLETE` and `NEEDS_DECISION` are unfinished: resolve the concrete dependency before continuing. Don't automatically restart an unchanged failed or budget-exhausted cycle.
+- `INCOMPLETE` and `NEEDS_DECISION` are unfinished: resolve the concrete dependency before continuing.
+  - For `INCOMPLETE` round `<n>`, check out the related repo and add its path to `related` in `/tmp/<ticket>/pipeline.json`, or record in `decisions.md` where the contract comes from instead.
+  - Then add `- Resolved r<n>: <how>` to `decisions.md`. `pipeline.py next` then reruns the review in full on the same code.
+  - Don't automatically restart an unchanged failed or budget-exhausted cycle.
 - Stop repairing when the same area keeps failing. `ticket.py` warns and `pipeline.py next` prints `STOP` when either is true:
   - a finding ID comes back in 3 rounds;
   - one file is cited by Blocking findings in two rounds in a row. Reviewers renumber a repeat each round, so this test uses the file. Should-fix findings and `triage:` lines don't count.

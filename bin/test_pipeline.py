@@ -283,6 +283,19 @@ def main():
             with open(folder / "outcomes.csv", "a") as f:
                 f.write(row(3, "NEEDS_DECISION"))
             assert phase() == (2, "decide")
+            # an INCOMPLETE round reruns as a full review once decisions.md says how its dependency was settled
+            (folder / "outcomes.csv").write_text((folder / "outcomes.csv").read_text().replace("NEEDS_DECISION", "INCOMPLETE"))
+            code, ph, why, _, _ = P.plan(ticket, folder, s, False)
+            assert (code, ph) == (2, "decide") and "- Resolved r3:" in why, why
+            dec_before = (folder / "decisions.md").read_text() if (folder / "decisions.md").exists() else None
+            (folder / "decisions.md").write_text("- D2. Take the consumer contract from the ticket text.\n- Resolved r2: old.\n")
+            assert phase() == (2, "decide")  # a note for another round does not count
+            with open(folder / "decisions.md", "a") as f:
+                f.write("- Resolved r3: D2 gives the contract.\n")
+            code, ph, _, _, lines = P.plan(ticket, folder, s, False)
+            assert ph == "review r4" and "Final: yes" in lines and "Review type: full" in lines, (ph, lines)
+            (folder / "decisions.md").write_text(dec_before) if dec_before is not None else (folder / "decisions.md").unlink()
+            (folder / "outcomes.csv").write_text((folder / "outcomes.csv").read_text().replace("INCOMPLETE", "NEEDS_DECISION"))
             with open(folder / "outcomes.csv", "a") as f:
                 f.write(row(4, "CLEAN"))
             (folder / "demo-repo-round-4.tree").write_text(tree)  # a CLEAN round saves its tree first

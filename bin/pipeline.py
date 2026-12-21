@@ -364,8 +364,14 @@ def plan(ticket, folder, s, final, write=True):
         return 2, "recurring", (f"repeating: {'; '.join(again)}. Find the missing decision and ask the user (decision gate): "
                                 "redesign the area, put the file back to base and add new code beside it, or narrow the scope. "
                                 f"Record 'Repeat r<last round>: <the user's choice>. Approved by user <YYYY-MM-DD>' in {folder}/decisions.md"), None, []
-    if st in ("NEEDS_DECISION", "NEEDS_OPUS", "INCOMPLETE"):  # NEEDS_OPUS: the old label
-        return 2, "decide", f"{name} round {n} is {st}: read the ledger at that round and decide (or gate)", None, []
+    dec = folder / "decisions.md"
+    if st == "INCOMPLETE" and dec.exists() and re.search(rf"^\s*- Resolved r{n}:", dec.read_text(), re.MULTILINE):
+        final = True  # the dependency is settled: review the same code again, in full
+    elif st in ("NEEDS_DECISION", "NEEDS_OPUS", "INCOMPLETE"):  # NEEDS_OPUS: the old label
+        return 2, "decide", f"{name} round {n} is {st}: read the ledger at that round and decide (or gate)" + (
+            ". Settle the missing dependency: check out the related repo and add its path to related in pipeline.json, or record in decisions.md where "
+            f"the contract comes from instead. Then add '- Resolved r{n}: <how>' to {dec} to rerun the review"
+            if st == "INCOMPLETE" else ""), None, []
     _, tree, saved, problems = T.code_state(folder, r)
     repair_ready = bool(saved) and max(saved) > n and saved[max(saved)] == tree and not problems
     if st == "FINDINGS" and not repair_ready:
