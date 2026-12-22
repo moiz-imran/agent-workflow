@@ -16,7 +16,7 @@ The redesign notes are in [`REDESIGN.md`](REDESIGN.md).
 | `single@REF` | This repo's workflow at git ref `REF` (default `HEAD`), stopped after one independent review round, triage and one repair. Stops before pushing by design. |
 | `workflow@REF` | This repo's workflow at git ref `REF` (default `HEAD`), installed into the trial HOME the way the README's setup steps say. The orchestrator gets the installed `CLAUDE.md`, hooks and skills, plus `arms/workflow.md`. `REF` `.` is this checkout with its uncommitted edits. |
 
-The workflow arms keep `eval/` and `clients/` out of the install, so agents can't read hidden tests or client rules. `bin/roles.local.toml` in the install points `[host] start` and `send` at a copy of `worker.py` in the trial folder. `worker.py` runs each worker to the end with the plain `claude`, `codex` or `agy` CLI and logs it. `bin/checks.local.toml` gets the case's `checks` commands.
+The workflow arms keep `eval/` and `clients/` out of the install, so agents can't read hidden tests or client rules. `bin/roles.local.toml` in the install points `[host] start` and `send` at a copy of `worker.py` in the trial folder. `worker.py` runs each worker to the end with the plain `claude`, `codex` or `agy` CLI and logs it. It runs the call in a detached process, so a worker still finishes and logs when Claude Code stops the orchestrator's command. A `send` to a worker that is still running waits for that run to end. `bin/checks.local.toml` gets the case's `checks` commands.
 
 ## Run it
 

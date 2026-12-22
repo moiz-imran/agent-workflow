@@ -669,6 +669,36 @@ class EvalTests(unittest.TestCase):
         self.assertEqual(worker.child_env({'CLAUDE_CODE_OAUTH_TOKEN': 'own'}, trial)['CLAUDE_CODE_OAUTH_TOKEN'], 'own')
         self.assertNotIn('CLAUDE_CODE_OAUTH_TOKEN', worker.child_env({}, self.root))
 
+    def test_worker_survives_a_kill_of_its_callers_process_tree(self):
+        trial = self.root / 'w13'
+        (trial / 'logs').mkdir(parents=True)
+        fake = trial / 'slow-claude'
+        fake.write_text('#!/bin/sh\ncat >/dev/null\nsleep 2\n'
+                        'echo \'{"type":"result","session_id":"s1","result":"built","total_cost_usd":0}\'\n')
+        fake.chmod(0o755)
+        (trial / 'brief.md').write_text('build it')
+        env = {**os.environ, 'EVAL_RUN': str(trial), 'EVAL_CLAUDE_BIN': json.dumps([str(fake)])}
+        argv = [sys.executable, '-B', str(EVAL / 'worker.py'), 'start', '--agent', 'claude', '--model', 'fake',
+                '--worktree', f'path:{trial}', '--spec-file', str(trial / 'brief.md')]
+        p = subprocess.Popen(argv, env=env, stdout=subprocess.PIPE, text=True)
+        time.sleep(1)
+        # Claude Code stops a background command by killing its process tree: the caller and its children
+        kids = subprocess.run(['pgrep', '-P', str(p.pid)], check=False, capture_output=True, text=True).stdout.split()
+        for pid in [p.pid, *map(int, kids)]:
+            os.kill(pid, 9)
+        p.wait()
+        deadline = time.monotonic() + 10
+        while not (trial / 'logs' / 'workers.jsonl').exists() and time.monotonic() < deadline:
+            time.sleep(0.2)
+        row = json.loads((trial / 'logs' / 'workers.jsonl').read_text())
+        self.assertEqual((row['exit'], json.loads((trial / 'logs' / 'workers.json').read_text())['w1']['session']),
+                         (0, 's1'))
+        # a send to the same worker waits for that run, then prints its own result
+        out = subprocess.run([*argv[:3], 'send', '--to', 'dispatch:w1', '--body-file', str(trial / 'brief.md')],
+                             check=False, env=env, capture_output=True, text=True, timeout=30)
+        self.assertEqual(out.returncode, 0)
+        self.assertIn('dispatch id: w1\nexit: 0\n\nbuilt', out.stdout)
+
     def test_pytest_ra_grading(self):
         (self.root / 'pt').mkdir()
         cmd = ('python3 -c "import sys; '

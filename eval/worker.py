@@ -181,6 +181,57 @@ def main():
         agent, model, effort, resume = a.agent, a.model, a.effort, None
         cwd = a.worktree.removeprefix("path:") if a.worktree.startswith("path:") else os.getcwd()
     brief = a.brief.read_text()
+    name = (a.to or "").removeprefix("dispatch:") if a.cmd == "send" else f"w{n}"
+    busy = logs / f"{name}.busy"
+    while busy.exists() and alive(int(busy.read_text() or 0)):  # a send waits for the same worker's earlier run
+        time.sleep(5)
+    done = logs / f"worker-{n}.done"
+    def finish():
+        try:
+            out = call(a, logs, n, name, busy, agent, model, effort, cwd, resume, brief)
+        except Exception as e:  # noqa: BLE001 - the caller waits for the done file, so it must appear
+            out = (f"worker.py failed: {e!r}", 1)
+        tmp = done.with_suffix(".tmp")
+        tmp.write_text(json.dumps(out))
+        tmp.replace(done)
+    detach(finish)
+    while not done.exists():
+        time.sleep(2)
+    text, code = json.loads(done.read_text())
+    done.unlink()
+    print(text)
+    sys.exit(code)
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+        return True
+    except (ProcessLookupError, PermissionError, ValueError):
+        return False
+
+
+def detach(fn):
+    """Run fn in a grandchild that launchd or init adopts. Claude Code stops a background command by killing
+    its process tree, which took a 10-minute builder with it: the worker now finishes and logs on its own."""
+    pid = os.fork()
+    if pid == 0:
+        try:
+            os.setsid()
+            if os.fork() == 0:
+                null = os.open(os.devnull, os.O_RDWR)  # the caller's pipes stay open until every holder closes them
+                for fd in (0, 1, 2):
+                    os.dup2(null, fd)
+                fn()
+        finally:
+            os._exit(0)
+    os.waitpid(pid, 0)
+
+
+def call(a, logs, n, name, busy, agent, model, effort, cwd, resume, brief):
+    """Run one worker call to the end and log it. Returns the caller's output and exit code."""
+    busy.write_text(str(os.getpid()))
+    log, ids = logs / "workers.jsonl", logs / "workers.json"
     result = logs / f"worker-{n}.md"
     before = state(cwd)
     argv = (claude_argv(model, effort, resume) if agent == "claude" else agy_argv(model, effort, brief, resume)
@@ -191,7 +242,7 @@ def main():
            "exit": code, "seconds": seconds}
     if agent in ("claude", "antigravity"):
         session, final = claude_final(text) if agent == "claude" else agy_final(text)
-        name = (a.to or "").removeprefix("dispatch:") if a.cmd == "send" else f"w{n}"
+        known = json.loads(ids.read_text()) if ids.exists() else {}  # read again: other calls may have ended meanwhile
         known[name] = {"agent": agent, "model": model, "effort": effort, "cwd": cwd, "session": session or resume}
         ids.write_text(json.dumps(known))
         final = final or {}
@@ -203,13 +254,12 @@ def main():
                 row["exit"] = code
         message = final.get("result") or final.get("response") or ""
     else:
-        name = f"w{n}"
         row.update(usage=codex_usage(text), edited_checkout=state(cwd) != before)
         message = result.read_text() if result.exists() else ""
     with open(log, "a") as f:
         f.write(json.dumps(row) + "\n")
-    print(f"task id: {name}\ndispatch id: {name}\nexit: {code}\n\n{message}")
-    sys.exit(0 if code == 0 else 1)
+    busy.unlink(missing_ok=True)
+    return f"task id: {name}\ndispatch id: {name}\nexit: {code}\n\n{message}", 0 if code == 0 else 1
 
 
 if __name__ == "__main__":
