@@ -243,7 +243,7 @@ def main():
     out = tool("ticket.py", "ready", "--ticket", TICKET, "--repo", str(repo), cwd=repo)
     assert "READY" in out.stdout, out.stdout
     # recurring: one file cited by Blocking lines in two rounds in a row repeats, whatever the IDs;
-    # a "Repeat r<n>:" decision clears it.
+    # a "Repeat r<n>:" decision clears it only with a dated user approval.
     sys.path.insert(0, str(BIN))
     import ticket as TK
     rep = Path(tempfile.mkdtemp())
@@ -254,8 +254,14 @@ def main():
                                            "## Round 2\n- **S2 Should-fix** (form.ts:9) b\n- triage: S3 drop (blocking -> dropped): x (form.ts:9)\n")
     assert TK.recurring(rep) == ["orderForm.ts (findings in rounds 1 and 2)"], TK.recurring(rep)  # Should-fix and triage don't repeat
     (rep / "y-review-ledger.md").unlink()
-    (rep / "decisions.md").write_text("Repeat r2: user chose a new helper\n")
+    for unapproved in ("Repeat r2: redesign. Decided by orchestrator (user unavailable)\n",
+                       "Repeat r2: redesign. Not approved by user 2026-12-20\n"):
+        (rep / "decisions.md").write_text(unapproved)
+        assert TK.recurring(rep) == ["orderForm.ts (findings in rounds 1 and 2)"], unapproved
+    (rep / "decisions.md").write_text("Repeat r2: user chose a new helper. Approved by user 2026-12-20\n")
     assert TK.recurring(rep) == [], TK.recurring(rep)
+    assert TK.approved_lines("Round cap 12: not approved by user 2026-12-02\nRound cap 11: Approved by user 2026-12-02\n",
+                             "Round cap ") == [11]
     assert TK.open_findings("## Round 1\n- **F1 Blocking** bad\n- **F2 Should-fix** meh\n"
                             "## Round 2\nClosed: F1, F2\n") == []
     assert TK.open_findings("## Round 1\n- **F1 Blocking** the fixed price is stale\n") == [("F1", "Blocking")]

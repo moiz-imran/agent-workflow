@@ -22,9 +22,8 @@ A published playbook for ticket work across Claude and Codex: an orchestrator, C
 | `docs/` | `scratch-files.md` (scratch file formats) and `hosts.md` (Claude Code, T3 Code, Orca). |
 | `adapters/` | One folder per host. `pipeline.py` reads each one's `host.toml`. `orca/` also holds the Orca plugins and scripts. |
 | `examples/document-followers/` | One ticket worked end to end, from the first version. |
-| `eval/` | Evaluation harness (`run.py`, `reader.py`, `stats.py`, `fake_agent.py`), its tests in `eval/tests/`, and its cases in `eval/cases/`. |
-| `eval/v1/` | The first version's gate, skills and `CLAUDE.md`, pinned so eval results stay comparable. |
-| `eval/cases/*/repo/`, `change/`, `fake/`, `hidden/` | Fixture code for eval cases. Review cases contain planted bugs on purpose. |
+| `eval/` | Evaluation harness (`run.py`, `worker.py`, `stats.py`, `fake_agent.py`), its tests in `eval/tests/`, and its cases in `eval/cases/`. |
+| `eval/cases/*/repo/`, `fake/`, `hidden/` | Fixture code for eval cases. It contains planted bugs on purpose. |
 | `deck/` | Static talk slides (`index.html`, `app.js`, `style.css`), served by GitHub Pages. |
 | `stack/` | Static diagram page and `stack.gif`, served by GitHub Pages. |
 
@@ -41,7 +40,7 @@ There is no install or build step. The Python code uses only the standard librar
 | Self-check `probe.py` | `python3 -I bin/probe.py test` (prints `probe.py: ok`) |
 | Self-check the Orca `due.py` adapter | `python3 -I adapters/orca/due.py test` (prints `ok`) |
 | Lint (ruff 0.17.6, rules in `ruff.toml`) | `ruff check .` (prints `All checks passed!`) |
-| Eval harness tests (offline, fake agents, about 40 s) | `python3 -B -m unittest discover -s eval/tests` |
+| Eval harness tests (offline, fake agents, about 90 s) | `python3 -B -m unittest discover -s eval/tests` |
 | Eval preflight (offline) | `python3 -B eval/run.py preflight` |
 
 Live eval commands (`preflight --live`, `run --live`, `judge --live`) need Claude Code and Codex sign-in and spend subscription usage. Do not run them unless the owner asks. See `eval/README.md`.
@@ -61,8 +60,7 @@ Install the linter with `pip install ruff==0.17.6`. The version must match `requ
 ## Rules
 
 - `templates/`, `skills/`, `standards/`, `ticket-workflow.md`, `delegation.md` and `docs/` are the product. Change them only when the task is about the workflow itself. Do not confuse `templates/AGENTS.md` or `templates/CLAUDE.md` with this file.
-- Do not edit `eval/v1/`. It is pinned for comparable results.
-- Do not "fix" the code under `eval/cases/`. The bugs there are planted, and `gold.json`, `fake/` and `hidden/` depend on them.
+- Do not "fix" the code under `eval/cases/`. The bugs there are planted, and `fake/` and `hidden/` depend on them.
 - Do not change the `?v=` cache-busting numbers in `deck/index.html` unless you change `deck/app.js` or `deck/style.css`.
 - Keep private data out. Never commit ticket folders, evidence archives, `outcomes.csv`, real client names or anything the `.gitignore` excludes.
 - Keep `bin/gates.toml` and `bin/checks.toml` as generic examples (`your-org`, `billing-service`). Do not put real repos or origins in them.

@@ -30,9 +30,35 @@ def main():
             (repo / "a.py").write_text("x = 2\n")
             s = {"base": "main", "repos": [str(repo)], "related": [], "small": False}
             phase = lambda **k: P.plan(ticket, folder, s, k.get("final", False))[:2]
+            # a small ticket skips spec.md, so its first build waits for the design check
+            (folder / "ticket.md").write_text("Add followers.\n")
+            s["small"] = True
+            assert phase() == (2, "design"), phase()
+            (folder / "design.md").write_text("No ties to existing code\n")
+            assert phase() == (0, "build") and f"Design check: {folder}/design.md" in P.plan(ticket, folder, s, False)[4]
+            # a combination the ticket leaves open stops the build until the user answers it
+            (folder / "design.md").write_text("- Ask 1: run the label strip before the citation strip? Recommend: keep them apart.\n")
+            assert phase() == (2, "ask") and "Ask 1" in P.plan(ticket, folder, s, False)[2], phase()
+            (folder / "decisions.md").write_text("- Ask 1: keep them apart.\n")  # no approval yet
+            assert phase() == (2, "ask"), phase()
+            (folder / "decisions.md").write_text("- Ask 1: keep them apart. Approved by user 2026-12-21\n")
+            (folder / "plan-review.md").write_text("Ask 2 (reviewer): narrow the label grammar? Resolved by orchestrator as D1.\n")
+            assert phase() == (2, "ask"), phase()  # the reviewer's own form still needs the user
+            # renaming the Ask doesn't clear it: pipeline.json kept it
+            (folder / "plan-review.md").write_text("Orchestrator note 2 (resolved as D1): narrow the label grammar?\n")
+            assert phase() == (2, "ask") and "narrow the label grammar" in P.plan(ticket, folder, s, False)[2], phase()
+            (folder / "decisions.md").write_text("- Ask 1: keep them apart. Approved by user 2026-12-21\n- Ask 2: no. Approved by user 2026-12-21\n")
+            assert phase() == (0, "build"), phase()
+            (folder / "decisions.md").unlink(), (folder / "plan-review.md").unlink()
+            s.pop("asks")
+            (folder / "design.md").unlink(), (folder / "ticket.md").unlink()
+            s["small"] = False
 
+            assert phase() == (2, "ticket"), phase()  # no worker starts before the ticket text is saved
+            (folder / "ticket.md").write_text("Add followers.\n")
             assert phase() == (0, "plan"), phase()
             plan_lines = P.plan(ticket, folder, s, False)[4]
+            assert f"Ticket text: {folder}/ticket.md (the requirements; read it first)" in plan_lines, plan_lines
             assert P.READ["planner"] in plan_lines and P.READ_ALL not in plan_lines and "spec.md" in plan_lines[-1], plan_lines
             assert "--agent" in P.role("planner") and P.ROLES["planner"]["model"] in P.role("planner")
             (folder / "map.md").write_text("- [ ] writer foo\n")
@@ -158,9 +184,18 @@ def main():
                 raise AssertionError("stale round should fail")
             except SystemExit as e:
                 assert "stale review completion" in str(e), e
+            # the reviewer writes its verdict to the canonical path; that alone does not make the round recorded
+            canon2 = folder / "demo-repo-round-2-verdict.json"
+            shutil.copy(v2_omit, canon2)
+            try:
+                P.record_review(ticket, repo, 2, canon2, folder)
+                raise AssertionError("stale round should fail even at the canonical path")
+            except SystemExit as e:
+                assert "stale review completion" in str(e), e
+            canon2.unlink()
             (folder / "demo-repo-round-3-expected.json").unlink()
             # triage: a requirement finding can't be dropped without user approval
-            v2t = folder / "v2-triage-verdict.json"
+            v2t = folder / "demo-repo-round-2-verdict.json"  # where the reviewer writes it, so triage must still work
             v2t.write_text(json.dumps({"snapshot": tree, "review_type": "full", "status": "FINDINGS", "blocking": 2, "should_fix": 1,
                                        "findings": [{"id": "F2", "severity": "Blocking", "file": "a.py:1", "summary": "no export",
                                                      "requirement": True},
@@ -173,13 +208,21 @@ def main():
                 raise AssertionError("dropping a requirement finding needs approval")
             except SystemExit as e:
                 assert "Approved by user" in str(e), e
+            for reason in ("Not approved by user (user unavailable)", "never approved by user 2026-12-13",
+                           "Approved by user", "Unapproved by user 2026-12-13"):
+                tri.write_text(json.dumps([{"id": "F2", "action": "drop", "evidence": "spec.md:3", "reason": reason}]))
+                try:
+                    P.record_review(ticket, repo, 2, v2t, folder, tri)
+                    raise AssertionError(f"approval accepted from {reason!r}")
+                except SystemExit as e:
+                    assert "Approved by user" in str(e), e
             tri.write_text(json.dumps([{"id": "F1", "action": "drop", "evidence": "a.py:1", "reason": "old finding"}]))
             try:
                 P.record_review(ticket, repo, 2, v2t, folder, tri)
                 raise AssertionError("triage covers only this round's findings")
             except SystemExit as e:
                 assert "of this round" in str(e), e
-            tri.write_text(json.dumps([{"id": "F2", "action": "drop", "evidence": "decisions.md:4", "reason": "Approved by user 2026-12-13"},
+            tri.write_text(json.dumps([{"id": "F2", "action": "drop", "evidence": "decisions.md:4", "reason": "Out of scope. Approved by user 2026-12-13"},
                                        {"id": "F3", "action": "keep"}]))
             assert P.record_review(ticket, repo, 2, v2t, folder, tri) == 0
             led = (folder / "demo-repo-review-ledger.md").read_text()
@@ -202,6 +245,7 @@ def main():
             code, ph, _, _, out = P.plan(ticket, folder, s, False)
             assert (code, ph) == (0, "repair") and "--to dispatch:b1" in out[0] and (folder / "briefs" / "repair-demo-repo-r1.md").exists(), out
             assert f"stops at round {T.ROUND_CAP}" in (folder / "briefs" / "repair-demo-repo-r1.md").read_text()
+            assert "When a finding names a cause" in (folder / "briefs" / "repair-demo-repo-r1.md").read_text()
 
             # a small repair goes straight to the final full review; a big one, or one that touches an earlier repair's file, gets a delta
             (folder / "demo-repo-round-2.tree").write_text(tree)
@@ -226,6 +270,9 @@ def main():
             assert Path(st["repos"][0]["path"]).name == "demo-repo"
             assert not (folder / "briefs" / "repair-demo-repo-r1.md").exists()
             assert [t["ticket"] for t in P.board(root=Path(d))] == [ticket]
+            (folder / ".eval-trial").write_text("")  # an eval/run.py trial: hidden from the board
+            assert P.board(root=Path(d)) == []
+            (folder / ".eval-trial").unlink()
             assert P.board(root=Path(d), now=st["updated"] + 15 * 86400) == []
             with open(folder / "outcomes.csv", "a") as f:
                 f.write(f"2026-11-29,{ticket},demo-repo,human,,,,,,,APPROVED,0,0,10\n")
@@ -251,6 +298,19 @@ def main():
             with open(folder / "outcomes.csv", "a") as f:
                 f.write(row(3, "NEEDS_DECISION"))
             assert phase() == (2, "decide")
+            # an INCOMPLETE round reruns as a full review once decisions.md says how its dependency was settled
+            (folder / "outcomes.csv").write_text((folder / "outcomes.csv").read_text().replace("NEEDS_DECISION", "INCOMPLETE"))
+            code, ph, why, _, _ = P.plan(ticket, folder, s, False)
+            assert (code, ph) == (2, "decide") and "- Resolved r3:" in why, why
+            dec_before = (folder / "decisions.md").read_text() if (folder / "decisions.md").exists() else None
+            (folder / "decisions.md").write_text("- D2. Take the consumer contract from the ticket text.\n- Resolved r2: old.\n")
+            assert phase() == (2, "decide")  # a note for another round does not count
+            with open(folder / "decisions.md", "a") as f:
+                f.write("- Resolved r3: D2 gives the contract.\n")
+            code, ph, _, _, lines = P.plan(ticket, folder, s, False)
+            assert ph == "review r4" and "Final: yes" in lines and "Review type: full" in lines, (ph, lines)
+            (folder / "decisions.md").write_text(dec_before) if dec_before is not None else (folder / "decisions.md").unlink()
+            (folder / "outcomes.csv").write_text((folder / "outcomes.csv").read_text().replace("INCOMPLETE", "NEEDS_DECISION"))
             with open(folder / "outcomes.csv", "a") as f:
                 f.write(row(4, "CLEAN"))
             (folder / "demo-repo-round-4.tree").write_text(tree)  # a CLEAN round saves its tree first
@@ -334,6 +394,7 @@ def main():
             sg("add", "-A"), sg("commit", "-qm", "base")
             base_sha = sg("rev-parse", "HEAD").stdout.strip()
             (sf / "spec.md").write_text("# Spec\n"), (sf / "plan-review.md").write_text("ok\n"), (sf / "checks").mkdir()
+            (sf / "ticket.md").write_text("Slice it.\n")
             ss = {"base": base_sha, "repos": [str(s_dir)], "related": [], "small": False, "slices": {str(s_dir): ["s1", "s2"]}}
             (sf / "pipeline.json").write_text(json.dumps(ss))
             c, ph, _, nm, bl = P.plan("SLC-1", sf, ss, False)

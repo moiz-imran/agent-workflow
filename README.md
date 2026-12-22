@@ -51,7 +51,7 @@ Use it when the work is big enough to justify the handoffs: real decisions, seve
 | [`adapters/orca/`](adapters/orca/README.md) | Orca plugins: a guard that enforces `roles.toml`, a Diff Tour editor for your read, a ticket board, and prechecks for the automations. |
 | [`adapters/t3/`](adapters/t3/README.md) | The T3 Code manifest: the `t3 thread` lines `pipeline.py` prints for T3. |
 | [`examples/document-followers/`](examples/document-followers/) | A ticket worked end to end: moving a document shouldn't lose its followers. From the first, two-agent version. |
-| [`eval/`](eval/README.md) | The evaluation harness from the first version. |
+| [`eval/`](eval/README.md) | The evaluation harness: the workflow against one agent with a self-review, and one workflow version against another. |
 | [`stack/`](https://moiz-imran.github.io/agent-workflow/stack/) | The diagram above as a page. |
 | [`deck/`](https://moiz-imran.github.io/agent-workflow/deck/) | Slides from my talk *Building Agent Workflows for Better Code*, which presents this workflow. |
 

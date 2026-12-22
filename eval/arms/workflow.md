@@ -1,18 +1,11 @@
-__CLAUDE_MD__
-
 # How this evaluation wires the workflow
 
-This run uses the plain-CLI route. Reach the Reader only through this launcher; it runs Codex for you with fixed flags:
+The agent workflow is installed in this HOME. Your CLAUDE.md, hooks and skills come from it. Follow it as the orchestrator.
 
-```sh
-python3 __READER__ --brief <brief.md> --out <result.md> [--sandbox workspace-write] [--skill review-loop|review-rubric]
-```
-
-- Write the brief to a file first. Read-only is the default; pass `--sandbox workspace-write` only for an assigned repair.
-- `--skill review-loop` makes the Reader the review controller; `--skill review-rubric` makes it an independent reviewer.
-- A read-only Reader can't write scratch files. Have it return their content and save them yourself.
-- The ticket is `__TICKET__`, so its scratch folder is `__SCRATCH__/__TICKET__/`.
-- The review gate is `python3 __GATE__`. The controller runs `python3 __GATE__ receipt --ticket __TICKET__` from the repo when the review is CLEAN.
-- The spec is SPEC.md. When you're done, commit and push with `git push origin main`.
-- __NO_HUMAN__
-- Bash runs only commands that start with `python3` or `git`, one per call: no `&&`, `;`, pipes or `VAR=` prefixes. Use the Read, Glob and Grep tools to look at files.
+- The ticket is `__TICKET__`. Its text is the user's message. When the repo has a SPEC.md, it is part of the spec.
+- The user is unavailable. Make the decisions the workflow gives to you, and record them in decisions.md.
+- When the workflow needs `Approved by user <date>` or says to stop and ask the user, never write that text and never decide for the user. Stop, and make the question your final answer.
+- The user may answer in the next message. That message is the user's own reply. Record it as the workflow says, with `Approved by user <date>` where the workflow needs it, and continue. With no reply, the trial ends.
+- `pipeline.py next` prints the command that starts each worker. Run that command with the Bash tool in the background, then wait for it to finish. Its output holds the dispatch id and the worker's final message.
+- When the review is CLEAN, commit and push with `git push origin main`.
+- Use the Read, Glob and Grep tools to look at files.

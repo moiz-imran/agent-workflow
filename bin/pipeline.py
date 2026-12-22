@@ -11,7 +11,11 @@
 status prints JSON for the Ticket Board panel: every /tmp ticket's verdict, phase and review rounds.
 It makes next's decision but writes nothing.
 
-init writes /tmp/<ticket>/pipeline.json. next reads the scratch folder (map.md, spec.md, plan-review.md,
+init writes /tmp/<ticket>/pipeline.json. The orchestrator saves the ticket text as /tmp/<ticket>/ticket.md:
+next prints STOP until it exists, and every brief points to it. A --small ticket also STOPs before its
+first build until the orchestrator writes design.md. Any ticket STOPs before its first build while
+design.md, map.md, spec.md or plan-review.md has (or once had: pipeline.json keeps it) an 'Ask <n>' line that decisions.md doesn't answer
+with '- Ask <n>: <answer>. Approved by user <date>'. next reads the scratch folder (map.md, spec.md, plan-review.md,
 decisions.md, ledgers, outcomes.csv, checks receipts, saved rounds), prints the phase and why,
 writes that phase's brief to /tmp/<ticket>/briefs/ and prints the host command to run. A phase
 that needs the orchestrator or the user (plan review, NEEDS_DECISION, a recurring finding) prints
@@ -72,6 +76,8 @@ def role(name, host=HOST):
                                 model=r["model"], effort=effort)
 
 
+# The design check and the planner both list how a new step combines with existing steps on the same input.
+COMBINE = "For each existing step that works on the same input as a new step (such as an existing strip or normalisation), say whether the ticket settles how they combine: which runs first, and whether both apply. For each one it settles, quote the ticket sentence. A quote settles it only when it names that step or its output: a general word such as 'normalisation' does not say whether a strip is part of it. When no quote settles it, write '- Ask <n>: <question>' with options and a recommendation. "
 PLAYBOOK = "~/agent-workflow/ticket-workflow.md"
 READ_ALL = f"Read {PLAYBOOK} first and follow your role in it."
 # Builders and planners read only their sections: the rest of the playbook is the orchestrator's.
@@ -124,7 +130,9 @@ def start(p, title, agent, s, deps=True, checkout=None, host=HOST):
 
 def head(s, ticket, folder):
     return [f"Ticket: {ticket}", *[f"Checkout: {r}" for r in s["repos"]], *[f"Related: {r}" for r in s["related"]],
-            f"Base: {s['base']}", f"Scratch: {folder}", f"Decisions in force: {', '.join(decisions(folder)) or 'none yet'}",
+            f"Base: {s['base']}", f"Scratch: {folder}", f"Ticket text: {folder}/ticket.md (the requirements; read it first)",
+            *([f"Design check: {folder}/design.md"] if (folder / "design.md").exists() else []),
+            f"Decisions in force: {', '.join(decisions(folder)) or 'none yet'}",
             READ_ALL,
             "Never sleep or poll for a worker. After you start one, end your turn and let the host deliver the result.", ""]
 
@@ -278,6 +286,8 @@ def pushed(repo):
 def plan(ticket, folder, s, final, write=True):
     """(code, phase, message, brief name or None, brief lines). code: 0 run, 2 stop, 3 done.
     write=False (status) skips the repair brief, the one file plan() writes itself."""
+    if not (folder / "ticket.md").exists():  # every brief points workers at it, so no worker starts without it
+        return 2, "ticket", f"no ticket.md: save the ticket text as the user gave it to {folder}/ticket.md", None, []
     h = head(s, ticket, folder)
     m = folder / "map.md"
     if not s["small"] and not (folder / "spec.md").exists() and not (folder / "plan-review.md").exists():
@@ -290,7 +300,7 @@ def plan(ticket, folder, s, final, write=True):
              ">500 lines, or distinct schema/logic/rollout layers)—an ordered dependent slice plan where each slice "
              "compiles and passes checks.py on its own. End map.md (and call out in spec.md) with NEEDS_DECISION "
              "items only for consequential product, contract, security, migration or scope questions; follow existing "
-             "codebase conventions for minor reversible UI copy, labels and layout.")]
+             "codebase conventions for minor reversible UI copy, labels and layout. In spec.md, " + COMBINE)]
     if m.exists() or (folder / "spec.md").exists():
         if unmarked := T.unmarked_rows(folder):
             return 2, "map", f"{unmarked} fieldrefs rows are unmarked; send them back to the planner", None, []
@@ -298,8 +308,33 @@ def plan(ticket, folder, s, final, write=True):
             return 2, "plan-review", (
                 "run the plan review (playbook, Before coding step 3) against spec.md with a fresh subagent, "
                 "save plan-review.md, resolve any NEEDS_DECISION items in decisions.md, update spec.md, and confirm "
-                "any slice split with the user"), None, []
+                "any slice split with the user. The reviewer checks each combination row in spec.md: a row whose quote "
+                "does not name the existing step becomes a question. The reviewer writes each question for the user "
+                "as '- Ask <n>: <question>', numbered after the Ask lines in spec.md"), None, []
     b = builders(s)
+    if s["small"] and not b and not (folder / "design.md").exists():  # small tickets skip spec.md, so check the design here
+        return 2, "design", (f"no design.md: before the build, write {folder}/design.md. For each new step the ticket ties "
+                             "to existing code (\"after\", \"on top of\", \"the same as\"), name that code (path:line), the form of "
+                             "its output, and whether the new step can work on it. When it can't, record the plan in decisions.md "
+                             "or return NEEDS_DECISION. " + COMBINE + "Write 'No ties to existing code' when there are none."), None, []
+    # A combination the ticket leaves open goes to the user before the build, not to repeated review rounds.
+    dec = folder / "decisions.md"
+    answered = T.approved_lines(dec.read_text(), "- Ask ") if dec.exists() else []
+    # pipeline.json keeps every Ask once seen, so renaming or deleting the line doesn't clear it
+    seen = {int(n): q.strip() for n, q in (s.get("asks") or {}).items()}
+    for f in ("design.md", "map.md", "spec.md", "plan-review.md"):
+        if (folder / f).exists():
+            for n, q in re.findall(r"^\s*(?:- )?Ask (\d+)\b(.*)", (folder / f).read_text(), re.MULTILINE):
+                seen.setdefault(int(n), q.strip(" :*")[:200])
+    if write and seen != {int(n): q for n, q in (s.get("asks") or {}).items()}:
+        s["asks"] = {str(n): q for n, q in sorted(seen.items())}
+        (folder / "pipeline.json").write_text(json.dumps(s, indent=1))
+    asks = sorted(set(seen) - set(answered))
+    if not b and asks:
+        return 2, "ask", (f"open design questions ({'; '.join(f'Ask {n}: {seen[n]}' for n in asks)}): ask the user each one "
+                          "with its options and recommendation. Record an answer only for an Ask the user's reply names: "
+                          "a general 'Approved' does not answer an Ask it doesn't name, so ask that one again. Then add "
+                          f"'- Ask <n>: <answer>. Approved by user <date>' to {dec}"), None, []
     states = {r: last_status(folder, r) for r in s["repos"]}
     todo = [r for r in s["repos"] if not repo_done(folder, r, states[r], s)]
     if not todo and all(pushed(r) for r in s["repos"]):
@@ -352,9 +387,15 @@ def plan(ticket, folder, s, final, write=True):
     if again:
         return 2, "recurring", (f"repeating: {'; '.join(again)}. Find the missing decision and ask the user (decision gate): "
                                 "redesign the area, put the file back to base and add new code beside it, or narrow the scope. "
-                                f"Record 'Repeat r<last round>: <the user's choice>' in {folder}/decisions.md"), None, []
-    if st in ("NEEDS_DECISION", "NEEDS_OPUS", "INCOMPLETE"):  # NEEDS_OPUS: the old label
-        return 2, "decide", f"{name} round {n} is {st}: read the ledger at that round and decide (or gate)", None, []
+                                f"Record 'Repeat r<last round>: <the user's choice>. Approved by user <YYYY-MM-DD>' in {folder}/decisions.md"), None, []
+    dec = folder / "decisions.md"
+    if st == "INCOMPLETE" and dec.exists() and re.search(rf"^\s*- Resolved r{n}:", dec.read_text(), re.MULTILINE):
+        final = True  # the dependency is settled: review the same code again, in full
+    elif st in ("NEEDS_DECISION", "NEEDS_OPUS", "INCOMPLETE"):  # NEEDS_OPUS: the old label
+        return 2, "decide", f"{name} round {n} is {st}: read the ledger at that round and decide (or gate)" + (
+            ". Settle the missing dependency: check out the related repo and add its path to related in pipeline.json, or record in decisions.md where "
+            f"the contract comes from instead. Then add '- Resolved r{n}: <how>' to {dec} to rerun the review"
+            if st == "INCOMPLETE" else ""), None, []
     _, tree, saved, problems = T.code_state(folder, r)
     repair_ready = bool(saved) and max(saved) > n and saved[max(saved)] == tree and not problems
     if st == "FINDINGS" and not repair_ready:
@@ -367,6 +408,10 @@ def plan(ticket, folder, s, final, write=True):
         lines = reading(hr, "builder") + [
             f"Repair round {n} of {name}: {', '.join(f for f, _ in opened) or 'see the ledger'}. Ledger: {ledger}",
             f"Limit: the review stops at round {T.ROUND_CAP}. This is round {n}. Fix only the listed findings.",
+            ("When a finding names a cause, such as a step that runs at the wrong point or reads the wrong input, "
+             "move or change that step and test the reported examples against it. Do not add cases to the old step. "
+             "When the ticket covers a disputed input, implement what the ticket says, even if the rule gets wider. "
+             "When the ticket does not settle it, return a NEEDS_DECISION item instead of keeping the base behaviour."),
             ("Fix each finding's whole kind of bug, not only the reported case. Search the change for the same pattern, "
              "input shape or edge. Fix every instance and add a test for each one. List them in the repair note, and add "
              f"each new failure mode to {folder}/{name}-failure-modes.md. " + DOCS_SWEEP + "List the doc files you fixed in the repair note."),
@@ -481,7 +526,8 @@ def status(folder):
 
 
 def board(ticket=None, root=Path("/tmp"), now=None):
-    folders = [root / ticket] if ticket else sorted(p.parent for p in root.glob("*/pipeline.json"))
+    folders = [root / ticket] if ticket else sorted(p.parent for p in root.glob("*/pipeline.json")
+                                                     if not (p.parent / ".eval-trial").exists())  # eval/run.py trials
     out = [status(f) for f in folders]
     if ticket:
         return out
@@ -506,7 +552,7 @@ def apply_triage(v, triage):
 
     The orchestrator may keep, downgrade or drop each required finding this round raised. Older findings
     stay with the reviewers. Downgrade and drop need evidence and a reason. A requirement finding needs
-    "Approved by user" in the reason."""
+    "Approved by user <YYYY-MM-DD>" in the reason, not negated."""
     findings = [dict(f) for f in v.get("findings") or []]
     by_id = {str(f.get("id")): f for f in findings}
     blocking, should_fix = int(v.get("blocking") or 0), int(v.get("should_fix") or 0)
@@ -527,9 +573,9 @@ def apply_triage(v, triage):
         reason, evidence = str(t.get("reason") or "").strip(), str(t.get("evidence") or "").strip()
         if not (reason and evidence):
             sys.exit(f"record-review refused: triage {action} of {fid} needs 'evidence' (path:line) and 'reason'")
-        if f.get("requirement") and "approved by user" not in reason.lower():
+        if f.get("requirement") and not T.APPROVED.search(reason):
             sys.exit(f"record-review refused: {fid} says a requirement is missing or narrowed; "
-                     "dropping or downgrading it needs 'Approved by user <date>' in the reason")
+                     "dropping or downgrading it needs 'Approved by user <YYYY-MM-DD>' in the reason")
         new = "dropped" if action == "drop" else str(t.get("severity") or "")
         if action == "downgrade" and (new.lower() not in ("should-fix", "minor", "nit")
                                       or new.lower() == old.lower()):
@@ -588,13 +634,13 @@ def _reconcile_prior(v, prev_open):
     return closed_ids
 
 
-def _check_expected(folder, name, round_num, v, rtype, tree, canonical_exists):
+def _check_expected(folder, name, round_num, v, rtype, tree, recorded):
     """Validate verdict against dispatched expected review identity and reject stale completions."""
     dispatched = []
     for p in folder.glob(f"{name}-round-*-expected.json"):
         if m := re.search(r"-round-(\d+)-expected\.json$", p.name):
             dispatched.append(int(m[1]))
-    if dispatched and max(dispatched) > round_num and not canonical_exists:
+    if dispatched and max(dispatched) > round_num and not recorded:
         sys.exit(f"record-review refused: stale review completion for round {round_num} (round {max(dispatched)} already dispatched)")
     exp_path = folder / f"{name}-round-{round_num}-expected.json"
     if not exp_path.exists():
@@ -666,11 +712,6 @@ def _record_review_locked(ticket, repo, name, round_num, verdict_path, folder, t
     t_norm = json.dumps(triage, sort_keys=True, indent=2) + "\n"
     if triage_file.exists() and triage_file.read_text() != t_norm:
         sys.exit(f"record-review refused: conflicting triage already recorded at {triage_file}")
-    if canonical_exists and triage and not triage_file.exists():
-        sys.exit(f"record-review refused: round {round_num} was recorded without triage")
-
-    # Validate against dispatched expected identity (prevents slice-as-integration replay and stale completions)
-    exp_scope = _check_expected(folder, name, round_num, v, rtype, tree, canonical_exists)
 
     # Check outcomes.csv for an existing row on this round (outcomes.py writes to /tmp/<ticket>)
     outcomes_dir = folder if (folder / "outcomes.csv").exists() else Path("/tmp") / ticket
@@ -679,11 +720,18 @@ def _record_review_locked(ticket, repo, name, round_num, verdict_path, folder, t
         er = existing_rows[-1]
         if not (tree.startswith(er[4]) or er[4].startswith(tree[:12])):
             sys.exit(f"record-review refused: conflicting outcome already recorded for {name} round {round_num}")
-
-    # Reconcile previously open findings BEFORE appending this round (prevents CLEAN marker from hiding them)
     ledger = folder / f"{name}-review-ledger.md"
     ledger_text = ledger.read_text() if ledger.exists() else ""
     already_in_ledger = bool(re.search(rf"^## Round {round_num}\b", ledger_text, re.MULTILINE))
+    # The reviewer writes its verdict to the canonical path, so only a ledger round or an outcome row means recorded
+    recorded = bool(existing_rows) or already_in_ledger
+    if recorded and triage and not triage_file.exists():
+        sys.exit(f"record-review refused: round {round_num} was recorded without triage")
+
+    # Validate against dispatched expected identity (prevents slice-as-integration replay and stale completions)
+    exp_scope = _check_expected(folder, name, round_num, v, rtype, tree, recorded)
+
+    # Reconcile previously open findings BEFORE appending this round (prevents CLEAN marker from hiding them)
     # On a retry, read the open findings as they stood before this round, so the same triage validates again
     m = re.search(rf"^## Round {round_num}\b", ledger_text, re.MULTILINE)
     prev_open = T.open_findings(ledger_text[:m.start() if m else len(ledger_text)]) if ledger_text else []
@@ -826,7 +874,7 @@ def main():
         print(start(p, f"{a.ticket} {phase} {name.removeprefix('build-')}" if is_build else f"{a.ticket} {phase}", agent, s, checkout=checkout))
         task = " --task <task id>" if HOST["deps"] else ""  # a host without deps has no task id to record
         if phase.startswith("review"):
-            rnd = phase.split("r", 1)[1]
+            rnd = phase.removeprefix("review r")
             rname = T.repo_name(checkout)
             if task:
                 print(f"then: python3 -I ~/agent-workflow/bin/pipeline.py set --ticket {a.ticket}{task}")

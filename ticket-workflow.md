@@ -26,6 +26,7 @@ This file names roles, never models. `~/agent-workflow/bin/roles.toml` (and opti
   - One orchestrator thread per ticket. A new ticket starts a new thread; `ticket.py status`, `decisions.md`, `spec.md` and the ledgers carry the state.
   - Read results, not files: act on the acceptance packet or builder report, and open a ledger or report only at the lines a decision needs.
   - Work that takes many tool calls (exploring code, probes, log or data digging) goes to a fresh child, never the orchestrator.
+- **Ticket text:** after `pipeline.py init`, save the ticket text as the user gave it to `/tmp/<ticket>/ticket.md`. Every brief points workers to it. `pipeline.py next` stops until it exists.
 - **Next step:** `python3 -I ~/agent-workflow/bin/pipeline.py next --ticket <ticket>` decides the next phase from the scratch folder. It writes the phase's brief to `/tmp/<ticket>/briefs/` and prints the command that starts it (`docs/hosts.md` gives the host route). Use it instead of writing briefs by hand. Add ticket-specific context below the header it writes. `STOP` means a decision is yours or the user's.
   - `DONE human review` means every repo is CLEAN and pushed, so the PR waits on the team's review. A tree pushed under an approved `REVIEW_GATE_SKIP` counts as CLEAN. The orchestrator records the reviewers' verdict as its human row (`outcomes.csv` under Scratch files).
 - **Status:** answer "where are we" from `python3 -I ~/agent-workflow/bin/ticket.py status --ticket <ticket> --repo <checkout>`, not from memory. Where the host has a board (`docs/hosts.md`), keep the ticket's column in step with its phase.
@@ -37,12 +38,24 @@ One scratch directory per ticket, outside every repo: `/tmp/<ticket>/`. Never co
 
 - **`map.md`**: the read-only investigation handoff from the planner.
   - Skip it for a small ticket: one repo, the orchestrator can name the files to change and the check commands from the ticket and a quick read, and there is no open question. Put base, scope and checks straight into the briefs instead.
+- **`design.md`**: the design check for a small ticket, written by the orchestrator before the first build. `pipeline.py next` stops until it exists.
+  - A ticket can tie a new step to existing code with words such as "after", "on top of" or "the same as". For each such step, name that code (`path:line`) and the form of its output.
+  - Say whether the new step can work on that output. An example of a failure: the step needs line starts, but the existing code returns a flat list of words.
+  - List each existing step that works on the same input as the new step, such as an existing strip or normalisation. Say whether the ticket settles how the two combine: which runs first, and whether both apply. An example: a new label strip and the existing citation strip both remove text at a line start.
+  - For each combination the ticket settles, quote the ticket sentence. A quote settles it only when it names that existing step or its output. A general word such as "normalisation" does not say whether an existing strip is part of it.
+  - When no quote settles how they combine, write `- Ask <n>: <question>` with options and a recommendation. Do not choose for the user: each review round would find new bugs where the two steps meet.
+  - When the step can't work on it, record the plan in `decisions.md` or return a `NEEDS_DECISION` item. Do not leave the choice to the builder.
+  - Write `No ties to existing code` when the ticket has none.
   - Otherwise it holds: pinned base SHAs; `path:line` evidence; current behaviour; a summary of the writers and readers of any stored data the ticket changes; options with a recommendation; exact check commands. It ends with the `NEEDS_DECISION` list.
   - `map.md` stays under 15 KB: every builder turn re-reads it.
   - **`map-fieldrefs.md`** holds the full writers and readers list (`path:line` each). It starts from `python3 -I ~/agent-workflow/bin/fieldrefs.py --field <camelName> --field <snake_name> <repo> [<repo> …]`, run for each stored field the ticket changes (both the camelCase and snake_case spellings) across every affected repo. The planner brief asks for it. Every row is marked writer, reader or not relevant, with a reason. A row listed as "too common" is checked by hand. Builders grep this file and don't read it whole.
 - **`spec.md`**: the target-state contract written by the planner before coding.
   - Skip it for a small ticket that skips `map.md`.
   - When a ticket depends on an external design doc (such as an RFC or design page), download it locally into the scratch folder (`design-page-v<n>.md`) as input. Reconcile it against `map.md` into `spec.md`; never treat an unreconciled external doc as the spec.
+  - The planner lists in `spec.md` how each new step combines with existing steps on the same input, with the quote rule `design.md` uses. A combination that no quote settles gets a `- Ask <n>:` line.
+  - Before the first build, `pipeline.py next` stops while an `Ask <n>` line (with or without the leading `- `) in `design.md`, `map.md`, `spec.md` or `plan-review.md` has no answer. Ask the user each question. Record each answer in `decisions.md` as `- Ask <n>: <answer>. Approved by user <date>`.
+  - Record an answer only for an Ask the user's reply names. A general "Approved" does not answer an Ask it doesn't name: ask that one again.
+  - `pipeline.json` keeps every Ask once `pipeline.py next` sees it. Renaming or deleting the line does not clear it. Only an approved answer does.
   - `spec.md` stays under 15 KB. It holds: target behaviour; frozen data, API and event contracts; error, retry and idempotency handling; and, when the change is large, an ordered slice plan.
   - **Slice split rule:** propose ordered dependent slices when one repo's planned change is large (more than ~10 files or ~500 lines, or mixing distinct layers such as schema/migration, core logic and feature-flag/config rollout). After `plan-review` confirms the slices, register them with `python3 -I ~/agent-workflow/bin/pipeline.py set --ticket <ticket> --repo <checkout> --slices <s1,s2,…>`. `pipeline.py` then runs each slice through its own build and review cycle against the previous slice's committed `CLEAN` SHA (`pipeline.py advance-slice --ticket <ticket> --repo <checkout>` after committing each `CLEAN` slice), followed by one final integration review against the original ticket base. Never build multiple slices before reviewing the first. All slices share the parent ticket's `map.md`, `decisions.md` and `spec.md`.
   - If a mid-ticket decision changes a contract, the orchestrator updates `spec.md` (and records why in `decisions.md`) before the next build or review round.
@@ -61,7 +74,7 @@ One scratch directory per ticket, outside every repo: `/tmp/<ticket>/`. Never co
 
 ## Before coding
 
-Skip this section for a small ticket without a `map.md`.
+Skip this section for a small ticket without a `map.md`. Write `design.md` (Scratch files) instead.
 
 1. Fetch any external design doc into `/tmp/<ticket>/`, then run the **planner** (`pipeline.py next`) to explore the codebase and write `/tmp/<ticket>/map.md`, `/tmp/<ticket>/map-fieldrefs.md` and `/tmp/<ticket>/spec.md` (under 15 KB) in one pass, with frozen contracts and—when the change is large—an ordered slice plan.
 2. Confirm every row of the fieldrefs checklist is marked (`cat /tmp/<ticket>/map*.md | grep -c -- '- \[ \]'` prints 0).
@@ -71,7 +84,10 @@ Skip this section for a small ticket without a `map.md`.
    - for every new mechanism a decision adds (a field, counter, cache, lock, script), each path that creates, copies or writes the records it touches, and what happens to it there;
    - places where code could meet the written spec and decisions and still break the ticket's intent;
    - user-visible wording, labels, layout or data bindings that the ticket, `spec.md` and `decisions.md` leave open;
-   - whether each proposed slice has a stable boundary contract and can compile and pass `checks.py` on its own.
+   - whether each proposed slice has a stable boundary contract and can compile and pass `checks.py` on its own;
+   - for each combination row in `spec.md`, whether its quote names the existing step. A row whose quote does not becomes a question.
+
+   The reviewer writes each question for the user as `- Ask <n>: <question>`, numbered after the Ask lines in `spec.md`.
 4. Save the report as `/tmp/<ticket>/plan-review.md`. Update `spec.md`, `map.md` and `decisions.md` from it. Ask the user every open question and confirm any proposed slice split before the first builder starts, then start coding.
 
 Run step 3 again before coding any decision that adds a new mechanism mid-ticket.
@@ -89,7 +105,10 @@ Run step 3 again before coding any decision that adds a new mechanism mid-ticket
   - Keep a finding when you are unsure.
 
   The reviewer's verdict file stays unchanged. The ledger, the round status and `outcomes.csv` use the triaged severities. When no required finding remains, the round becomes `CLEAN` (full review) or `DELTA_PASS` (delta). The repair brief lists only the kept findings. The next reviewer sees the `triage:` lines and raises a dropped finding again only with new evidence. Copy each dropped or downgraded finding into the `pushback` list of `review-guide.json`.
-- `INCOMPLETE` and `NEEDS_DECISION` are unfinished: resolve the concrete dependency before continuing. Don't automatically restart an unchanged failed or budget-exhausted cycle.
+- `INCOMPLETE` and `NEEDS_DECISION` are unfinished: resolve the concrete dependency before continuing.
+  - For `INCOMPLETE` round `<n>`, check out the related repo and add its path to `related` in `/tmp/<ticket>/pipeline.json`, or record in `decisions.md` where the contract comes from instead.
+  - Then add `- Resolved r<n>: <how>` to `decisions.md`. `pipeline.py next` then reruns the review in full on the same code.
+  - Don't automatically restart an unchanged failed or budget-exhausted cycle.
 - Stop repairing when the same area keeps failing. `ticket.py` warns and `pipeline.py next` prints `STOP` when either is true:
   - a finding ID comes back in 3 rounds;
   - one file is cited by Blocking findings in two rounds in a row. Reviewers renumber a repeat each round, so this test uses the file. Should-fix findings and `triage:` lines don't count.
@@ -100,10 +119,17 @@ Run step 3 again before coding any decision that adds a new mechanism mid-ticket
 
 ## Repairing findings
 
-1. Before repairing a finding, search the scope for the same kind of bug (the same pattern, input shape or edge). Fix every instance in that repair and add a test for each one. List the instances in the repair note, and add each new failure mode to `<repo>-failure-modes.md`.
-2. Run `checks.py` (above); it picks the tests that touch the repair.
-3. Save the repair diff and new round snapshot with `round.py save` (writes `/tmp/<ticket>/<repo>-round-<n>.diff`).
-4. Run `pipeline.py next` to launch the next review, then record its verdict with `pipeline.py record-review`.
+1. When a finding names a cause, fix the cause. Examples of a cause: a step runs at the wrong point, or reads the wrong input (such as raw text before the existing normalisation).
+   - Move or change that step. Then test the reported examples against the changed step.
+   - Do not add more cases or patterns to the old step. That fixes only the examples, and the next review finds more.
+2. Before repairing a finding, search the scope for the same kind of bug (the same pattern, input shape or edge). Fix every instance in that repair and add a test for each one. List the instances in the repair note, and add each new failure mode to `<repo>-failure-modes.md`.
+3. The ticket decides which inputs the new behaviour covers. The base code does not decide. For each input that a finding disputes, the orchestrator reads the ticket text and the existing code the ticket names:
+   - When the ticket covers the input, implement what the ticket says, even if the rule gets wider.
+   - When the ticket excludes the input, make the new rule stricter.
+   - When the ticket does not settle it, return a `NEEDS_DECISION` item. Do not choose the base behaviour without asking.
+4. Run `checks.py` (above); it picks the tests that touch the repair.
+5. Save the repair diff and new round snapshot with `round.py save` (writes `/tmp/<ticket>/<repo>-round-<n>.diff`).
+6. Run `pipeline.py next` to launch the next review, then record its verdict with `pipeline.py record-review`.
 
 `pipeline.py next` picks the review type from the saved repair diff:
 - A repair over 50 changed lines or 3 files, or one that changes a file an earlier repair changed, gets a delta review first. A delta reviews only the repair. A delta with required findings comes back as `FINDINGS` or `NEEDS_DECISION`. A clean delta (`DELTA_PASS`) leads to the final full review.
