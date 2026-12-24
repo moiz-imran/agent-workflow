@@ -493,6 +493,50 @@ def main():
                 raise AssertionError(f"bad triage accepted: {bad}")
             except SystemExit:
                 pass
+
+        # Orca model preflight: valid, missing model, bad effort, unknown agent, and graceful skip
+        fake_res = lambda out, err="", rc=0: subprocess.CompletedProcess([], rc, out, err)
+        roles_t = {
+            "builder": {"agent": "claude", "model": "claude-opus-5-6", "effort": "medium", "efforts": ["high"]},
+            "reviewer": {"agent": "codex", "model": "gpt-6.2-sol", "effort": "medium", "efforts": ["ultra"]},
+        }
+        orca_host = {"name": "orca", "start": "orca orchestration worker-start {agent}"}
+        eval_host = {"name": "orca", "start": "python3 worker.py {agent}"}
+        assert P.is_orca_host(orca_host) and not P.is_orca_host(eval_host) and not P.is_orca_host({"name": "t3", "start": "t3 thread start"})
+        good_cat = json.dumps({"ok": True, "result": {"agent": "claude", "models": [
+            {"id": "claude-opus-5-6", "efforts": [{"value": "low"}, {"value": "medium"}, {"value": "high"}]}]}})
+        codex_cat = json.dumps({"ok": True, "result": {"agent": "codex", "models": [
+            {"id": "gpt-6.2-sol", "efforts": [{"value": "low"}, {"value": "medium"}]}]}})
+        calls = []
+
+        def fake_runner(cmd):
+            calls.append(cmd[4])
+            if cmd[4] == "claude":
+                return fake_res(good_cat)
+            if cmd[4] == "codex":
+                return fake_res(codex_cat)
+            return fake_res(json.dumps({"ok": False, "error": {"code": "invalid_argument", "message": 'Unknown TUI agent "bogus"'}}))
+
+        cache = {}
+        assert P.check_role_model("builder", roles=roles_t, host=orca_host, cache=cache, runner=fake_runner)[0] == "ok"
+        assert P.check_role_model("builder", roles=roles_t, host=orca_host, cache=cache, runner=fake_runner)[0] == "ok"
+        assert calls == ["claude"], calls  # cached per agent
+        # reviewer's default effort is valid for `next`, while its extra effort fails check-models
+        assert P.check_role_model("reviewer", roles=roles_t, host=orca_host, runner=fake_runner)[0] == "ok"
+        st, msg = P.check_role_model("reviewer", roles=roles_t, host=orca_host, runner=fake_runner, check_all_efforts=True)
+        assert st == "fail" and "ultra" in msg, (st, msg)
+        bad_model = {"builder": {"agent": "claude", "model": "claude-missing", "effort": "medium"}}
+        st, msg = P.check_role_model("builder", roles=bad_model, host=orca_host, runner=fake_runner)
+        assert st == "fail" and "claude-opus-5-6" in msg, (st, msg)
+        bad_agent = {"builder": {"agent": "bogus", "model": "x"}}
+        assert P.check_role_model("builder", roles=bad_agent, host=orca_host, runner=fake_runner)[0] == "fail"
+        old_orca = lambda _cmd: fake_res(json.dumps({"ok": False, "error": {"code": "unknown_command", "message": "Unknown command: models"}}))
+        assert P.check_role_model("builder", roles=roles_t, host=orca_host, runner=old_orca)[0] == "skip"
+        empty_cat = lambda _cmd: fake_res(json.dumps({"ok": True, "result": {"models": [], "listingInProgress": True}}))
+        assert P.check_role_model("builder", roles=roles_t, host=orca_host, runner=empty_cat)[0] == "skip"
+        assert P.check_models(roles={"builder": roles_t["builder"]}, host=orca_host, runner=fake_runner) == 0
+        assert P.check_models(roles=roles_t, host=orca_host, runner=fake_runner) == 1
+        assert P.check_models(roles=roles_t, host=eval_host, runner=fake_runner) == 0
     finally:
         if tmp_t.exists():
             shutil.rmtree(tmp_t)

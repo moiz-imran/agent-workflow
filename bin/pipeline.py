@@ -7,9 +7,11 @@
   python3 -I pipeline.py advance-slice --ticket T --repo PATH
   python3 -I pipeline.py record-review --ticket T --repo PATH --round N --verdict FILE [--triage FILE]
   python3 -I pipeline.py status [--ticket T]
+  python3 -I pipeline.py check-models
 
 status prints JSON for the Ticket Board panel: every /tmp ticket's verdict, phase and review rounds.
-It makes next's decision but writes nothing.
+It makes next's decision but writes nothing. check-models checks every role in roles.toml against
+Orca's `orca agent models` catalog; next checks the role it is about to launch when the host is Orca.
 
 init writes /tmp/<ticket>/pipeline.json. The orchestrator saves the ticket text as /tmp/<ticket>/ticket.md:
 next prints STOP until it exists, and every brief points to it. A --small ticket also STOPs before its
@@ -67,13 +69,110 @@ def load_host(local):
 HOST = load_host(ROLES.get("host") or {})
 
 
+def role_spec(name, roles=ROLES):
+    """The role table from roles.toml (planner falls back to investigator when omitted)."""
+    return roles.get(name) or (roles["investigator"] if name == "planner" and "investigator" in roles else roles[name])
+
+
 def role(name, host=HOST):
     """The host's agent, model and effort flags for a role in roles.toml."""
-    r = ROLES.get(name) or (ROLES["investigator"] if name == "planner" and "investigator" in ROLES else ROLES[name])
+    r = role_spec(name)
     # effort is optional: some agents take no effort flag.
     effort = host["effort"].format(effort=r["effort"]) if r.get("effort") else ""
     return host["agent"].format(agent=r["agent"], provider=host["providers"].get(r["agent"], r["agent"]),
                                 model=r["model"], effort=effort)
+
+
+ORCA_MODELS_TIMEOUT = 15
+_ORCA_SKIP = re.compile(
+    r"unknown command|unknown option|incompatible_runtime|method_not_found|not running|econnrefused|daemon", re.IGNORECASE)
+
+
+def is_orca_host(host=HOST):
+    """True when the host launches workers through the local Orca CLI (false for eval worker.py and other hosts)."""
+    return host.get("name") == "orca" and host.get("start", "").lstrip().startswith("orca ")
+
+
+def orca_models(agent, runner=None):
+    """Query `orca agent models --agent <agent> --json`. Returns ('ok', {id: efforts|None}) or ('skip'|'fail', reason)."""
+    cmd = ["orca", "agent", "models", "--agent", agent, "--json"]
+    try:
+        p = runner(cmd) if runner else subprocess.run(
+            cmd, check=False, capture_output=True, text=True, timeout=ORCA_MODELS_TIMEOUT)
+    except (FileNotFoundError, subprocess.TimeoutExpired, OSError) as e:
+        return "skip", str(e)
+    try:
+        data = json.loads(p.stdout)
+    except ValueError:
+        msg = (p.stderr or p.stdout or f"exit {p.returncode}").strip().splitlines()
+        return "skip", msg[-1] if msg else f"exit {p.returncode}"
+    if not isinstance(data, dict):
+        return "skip", "unexpected JSON from orca agent models"
+    if data.get("ok") is False:
+        err = data.get("error") or {}
+        code, msg = str(err.get("code") or ""), str(err.get("message") or "").strip()
+        if _ORCA_SKIP.search(f"{code} {msg}"):
+            return "skip", msg or code
+        return "fail", msg or code or f"unknown agent {agent}"
+    res = data.get("result") or {}
+    rows = res.get("models")
+    if not isinstance(rows, list) or not rows:
+        note = " (listing in progress)" if res.get("listingInProgress") else ""
+        return "skip", f"no models listed for {agent}{note}"
+    catalog = {}
+    for row in rows:
+        if not isinstance(row, dict) or not row.get("id"):
+            continue
+        effs = None
+        if row.get("effortsKnown") is not False and isinstance(row.get("efforts"), list):
+            effs = [str(e["value"]) for e in row["efforts"] if isinstance(e, dict) and e.get("value")]
+        catalog[str(row["id"])] = effs
+    if not catalog:
+        return "skip", f"no usable models listed for {agent}"
+    return "ok", catalog
+
+
+def check_role_model(name, roles=ROLES, host=HOST, cache=None, runner=None, check_all_efforts=False):
+    """Verify one role's model and effort against Orca's catalog. Returns ('ok'|'fail'|'skip', detail)."""
+    r = role_spec(name, roles)
+    agent, model = r["agent"], r["model"]
+    if cache is not None and agent in cache:
+        st, catalog = cache[agent]
+    else:
+        st, catalog = orca_models(agent, runner=runner)
+        if cache is not None:
+            cache[agent] = (st, catalog)
+    if st != "ok":
+        return st, f"{name} ({agent}): {catalog}"
+    if model not in catalog:
+        avail = ", ".join(sorted(catalog))
+        return "fail", f"{name}: {agent} model {model!r} is not in Orca's catalog (available: {avail})"
+    want = [r["effort"]] if r.get("effort") else []
+    if check_all_efforts:
+        want.extend(e for e in (r.get("efforts") or []) if e not in want)
+    allowed = catalog[model]
+    if want and allowed:
+        bad = [e for e in want if e not in allowed]
+        if bad:
+            return "fail", (f"{name}: {agent} model {model!r} rejects effort {', '.join(bad)} "
+                            f"(available: {', '.join(allowed)})")
+    eff = f" ({r['effort']})" if r.get("effort") else ""
+    return "ok", f"{name}: {agent} {model}{eff}"
+
+
+def check_models(roles=ROLES, host=HOST, runner=None):
+    """Check every configured role in roles.toml against Orca's model catalog."""
+    if not is_orca_host(host):
+        print("check-models: skipped (host start command is not Orca)")
+        return 0
+    cache, failed = {}, False
+    for name, spec in roles.items():
+        if not (isinstance(spec, dict) and spec.get("agent") and spec.get("model")):
+            continue
+        st, msg = check_role_model(name, roles=roles, host=host, cache=cache, runner=runner, check_all_efforts=True)
+        print(f"{st.upper():4s} {msg}")
+        failed |= st != "ok"
+    return 1 if failed else 0
 
 
 # The design check and the planner both list how a new step combines with existing steps on the same input.
@@ -805,7 +904,7 @@ def _record_review_locked(ticket, repo, name, round_num, verdict_path, folder, t
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("cmd", choices=["init", "next", "set", "advance-slice", "record-review", "status"])
+    ap.add_argument("cmd", choices=["init", "next", "set", "advance-slice", "record-review", "status", "check-models"])
     ap.add_argument("--ticket")
     ap.add_argument("--base")
     ap.add_argument("--repo", action="append", default=[])
@@ -822,6 +921,8 @@ def main():
     if a.cmd == "status":
         print(json.dumps(board(a.ticket)))
         return 0
+    if a.cmd == "check-models":
+        return check_models()
     if not a.ticket:
         ap.error(f"{a.cmd} needs --ticket")
     folder = Path("/tmp") / a.ticket
@@ -865,10 +966,18 @@ def main():
         f.write_text(json.dumps(s, indent=1))
         return 0
     code, phase, why, name, out = plan(a.ticket, folder, s, a.final)
+    role_name = ("planner" if phase == "plan" else "reviewer" if phase.startswith("review") else "builder") if name else None
+    if role_name and is_orca_host(HOST):
+        m_st, m_msg = check_role_model(role_name)
+        if m_st == "fail":
+            print(f"STOP: model ({m_msg}; update bin/roles.local.toml)")
+            return 2
+        if m_st == "skip":
+            print(f"pipeline.py: model check skipped ({m_msg})", file=sys.stderr)
     print(f"{'STOP' if code == 2 else 'DONE' if code == 3 else 'NEXT'}: {phase} ({why})")
     if name:
         p = brief(folder, name, out)
-        agent = role("planner" if phase == "plan" else "reviewer" if phase.startswith("review") else "builder")
+        agent = role(role_name)
         is_build = phase == "build" or phase.startswith("build ")
         checkout = out[1].removeprefix("Checkout: ") if is_build or phase.startswith("review") else None
         print(start(p, f"{a.ticket} {phase} {name.removeprefix('build-')}" if is_build else f"{a.ticket} {phase}", agent, s, checkout=checkout))
