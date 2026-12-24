@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import {
-  appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync,
+  appendFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync,
   symlinkSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -166,7 +166,7 @@ test('a hook and instructions that use the old ~/agent-workflow folder are repor
 test('config that cannot be changed safely is reported and kept', () => {
   const h = home();
   h.write('.claude/settings.json', '{ // comment\n}');
-  h.write('.claude/CLAUDE.md', '<!-- ratified:start -->\nno end\n');
+  h.write('.claude/CLAUDE.md', '<!-- ratified:start (managed by ratified; write your own text outside this block) -->\nno end\n');
   const { status, out } = h.cli('init');
   assert.equal(status, 1, out);
   assert.match(out, /settings\.json: could not add the hook/);
@@ -181,10 +181,18 @@ test('config that cannot be changed safely is reported and kept', () => {
 test('a stray marker never lets --force remove the text around it', () => {
   const h = home();
   h.cli('init');
-  const text = `<!-- ratified:start -->\nPERSONAL\n${h.read('.claude/CLAUDE.md')}`;
+  const block = h.read('.claude/CLAUDE.md');
+  const text = `${block.split('\n')[0]}\nPERSONAL\n${block}`;
   h.write('.claude/CLAUDE.md', text);
   assert.match(h.cli('init --force').out, /CHECK +~\/\.claude\/CLAUDE\.md: needs exactly one/);
   assert.equal(h.read('.claude/CLAUDE.md'), text);
+  assert.match(h.cli('doctor').out, /FAIL Claude Code: instructions/);
+
+  // A comment that only looks like our marker is the user's text, and so is an old path outside the block.
+  const mine = '<!-- ratified:starter -->\nPERSONAL ~/agent-workflow/x\n\n';
+  h.write('.claude/CLAUDE.md', mine + block.replace('Roles', 'My roles'));
+  assert.match(h.cli('init --force').out, /CLAUDE\.md: your text names the old folder/);
+  assert.equal(h.read('.claude/CLAUDE.md'), mine + block);
 });
 
 test('init never writes over a file that is not its own', () => {
@@ -223,6 +231,7 @@ test('an update that stopped halfway is finished by a newer version', () => {
   writeFileSync(broken, readFileSync(broken, 'utf8').replace('for (const op of ops) {', "for (const op of ops) {\n    if (op.agent) throw new Error('stopped');"));
   assert.match(h.cli('update', first).out, /stopped/);
   assert.match(h.cli('doctor').out, /FAIL the last install or update stopped halfway/);
+  assert.match(h.cli('update').out, /version 9\.2\.0 is installed and this is/); // the old version must not undo it
   const { status, out } = h.cli('update', second);
   assert.equal(status, 0, out);
   assert.ok(h.read('.ratified/bin/checks.toml').endsWith(`# ${second}\n`));
@@ -276,6 +285,17 @@ test('symlinked skills and instruction files stay symlinks', () => {
   assert.equal(h.cli('init').status, 0);
   assert.match(h.read('dotfiles/CLAUDE.md'), /^mine\n\n<!-- ratified:start/);
   assert.equal(h.read('dotfiles/review-loop/SKILL.md'), 'mine\n');
+});
+
+test('a symlink to a missing file is reported and kept', () => {
+  const h = home();
+  for (const f of ['.claude/CLAUDE.md', '.codex/hooks.json']) symlinkSync(h.path('not-mounted'), h.path(f));
+  const { status, out } = h.cli('init');
+  assert.equal(status, 1, out);
+  for (const f of ['.claude/CLAUDE.md', '.codex/hooks.json']) {
+    assert.ok(out.includes(`~/${f}: is a symlink to a missing file`), out);
+    assert.ok(lstatSync(h.path(f)).isSymbolicLink());
+  }
 });
 
 test('--host selects T3 once, and bad arguments fail', () => {

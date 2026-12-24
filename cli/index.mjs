@@ -34,7 +34,8 @@ const GATE = '.ratified/bin/review-gate.py';
 const OLD_ROOT = '~/agent-workflow/';
 const namesOldRoot = (text) => ['~', '$HOME', '${HOME}', HOME].some((home) => text.includes(`${home}/agent-workflow/`));
 const OLD_GATE = 'agent-workflow/bin/review-gate.py';
-const BLOCK = /<!-- ratified:start[^>]*-->[\s\S]*?<!-- ratified:end -->/;
+const START = '<!-- ratified:start (managed by ratified; write your own text outside this block) -->';
+const END = '<!-- ratified:end -->';
 
 class Stop extends Error {}
 
@@ -72,9 +73,20 @@ function readRecord() {
   for (const [path, next] of Object.entries(record.pending ?? {})) {
     if (!existsSync(path)) continue;
     const data = readFileSync(path);
-    if ([data, data.toString().match(BLOCK)?.[0] ?? ''].some((d) => hash(d) === next)) record.hashes[path] = next;
+    if ([data, findBlock(data.toString()).block ?? ''].some((d) => hash(d) === next)) record.hashes[path] = next;
   }
   return record;
+}
+
+/** Our block in an instructions file. `broken` means the marker lines are not exactly one pair, in order. */
+function findBlock(text) {
+  const lines = text.split(/\r?\n/);
+  const count = (marker) => lines.filter((line) => line === marker).length;
+  const [start, end] = [text.indexOf(START), text.lastIndexOf(END)];
+  if (!count(START) && !count(END)) return { outside: text };
+  if (count(START) !== 1 || count(END) !== 1 || text.split(START).length !== 2 || text.split(END).length !== 2 || end < start) return { broken: true, outside: text };
+  const [before, after] = [text.slice(0, start), text.slice(end + END.length)];
+  return { block: text.slice(start, end + END.length), before, after, outside: before + after };
 }
 
 function readToml(path) {
@@ -142,7 +154,7 @@ function instructionBlock(template) {
   const raw = readFileSync(join(PKG, 'templates', template), 'utf8');
   const end = raw.indexOf('-->'); // drop the note to people who copy the template by hand
   const text = (end < 0 ? raw : raw.slice(0, raw.indexOf('<!--')) + raw.slice(end + 3).trimStart()).trim();
-  return `<!-- ratified:start (managed by ratified; write your own text outside this block) -->\n${text}\n<!-- ratified:end -->`;
+  return `${START}\n${text}\n${END}`;
 }
 
 /** Work out every change without writing anything. */
@@ -210,13 +222,21 @@ function plan(record, force) {
     else notes.push(`${show(path)}: no longer part of the workflow, kept because you edited it`);
   }
 
+  /** Writing through a link whose target is missing would replace the user's link with a file. */
+  function danglingLink(path) {
+    const dangling = isLink(path) && !existsSync(path);
+    if (dangling) attention.push(`${show(path)}: is a symlink to a missing file, left as it is`);
+    return dangling;
+  }
+
   for (const agent of agents) {
     const path = agent.instructions;
     const text = existsSync(path) ? readFileSync(path, 'utf8') : '';
     const block = instructionBlock(agent.template);
-    const markers = [...text.matchAll(/<!-- ratified:(start|end)/g)].map((m) => m[1]).join();
-    const old = markers === 'start,end' ? text.match(BLOCK)?.[0] : undefined;
-    if (!old && markers) {
+    const { block: old, broken, before, after, outside } = findBlock(text);
+    if (danglingLink(path)) continue;
+    if (old && namesOldRoot(outside)) attention.push(`${show(path)}: your text names the old folder ${OLD_ROOT}. Change those paths to ~/.ratified/`);
+    if (broken) {
       attention.push(`${show(path)}: needs exactly one ratified:start and one ratified:end marker, left as it is`);
     } else if (!old && namesOldRoot(text)) {
       attention.push(`${show(path)}: names the old folder ${OLD_ROOT}, left as it is. Change those paths to ~/.ratified/`);
@@ -224,14 +244,14 @@ function plan(record, force) {
       notes.push(`${show(path)}: already mentions this workflow, left as it is. Compare it with ~/.ratified/templates/${agent.template}`);
     } else {
       const verb = decide(path, old ? hash(old) : null, hash(block));
-      // A replacer function, because `$` in the block text is special in a replacement string.
-      const data = old ? text.replace(BLOCK, () => block) : `${text.trimEnd()}${text.trim() ? '\n\n' : ''}${block}\n`;
+      const data = old ? before + block + after : `${text.trimEnd()}${text.trim() ? '\n\n' : ''}${block}\n`;
       if (verb) ops.push({ verb: old ? verb : 'add block', path, data, backup: text !== '' });
     }
   }
 
   // Hooks go last, so no hook ever points at a script that is not there yet.
   for (const agent of agents) {
+    if (danglingLink(agent.hooks)) continue;
     try {
       const text = existsSync(agent.hooks) ? readFileSync(agent.hooks, 'utf8') : '';
       const data = text ? readJson(agent.hooks) : {};
@@ -272,7 +292,7 @@ function write({ path, data, mode, backup }, stamp) {
   mkdirSync(dirname(path), { recursive: true });
   const target = existsSync(path) ? realpathSync(path) : path; // keep a dotfiles symlink in place
   if (backup) copyFileSync(target, `${target}.bak-${stamp}`, constants.COPYFILE_EXCL);
-  const temp = `${target}.${randomUUID()}.tmp`;
+  const temp = join(dirname(target), `.${randomUUID()}.tmp`);
   try {
     writeFileSync(temp, data, { flag: 'wx', mode: mode ?? (existsSync(target) ? statSync(target).mode : 0o644) });
     renameSync(temp, target);
@@ -311,7 +331,7 @@ function sync(command, { host: wantedHost, force, 'dry-run': dryRun }) {
   if (!dryRun) {
     const save = (data) => write({ path: RECORD, data: `${JSON.stringify(data, null, 2)}\n` });
     // If this run stops halfway, the next one must know which files are ours and not the user's edits.
-    if (ops.length) save({ version: record.version, hashes: record.hashes, pending: hashes });
+    if (ops.length) save({ version: VERSION, hashes: record.hashes, pending: hashes });
     apply(ops);
     save({ version: VERSION, hashes });
   }
@@ -384,7 +404,7 @@ function doctor() {
     if (hooked && agent.bin === 'codex') console.log('     Codex runs it only after you trust it. This cannot be checked here: look in /hooks');
     report(linkedSkills(agent) || existsSync(join(agent.skills, 'review-loop', 'SKILL.md')), `${agent.name}: skills`, 'run `npx ratified init`');
     const text = existsSync(agent.instructions) ? readFileSync(agent.instructions, 'utf8') : '';
-    const told = /\.ratified|ratified:start|agent-workflow/.test(text) && !namesOldRoot(text);
+    const told = /\.ratified|ratified:start|agent-workflow/.test(text) && !namesOldRoot(text) && !findBlock(text).broken;
     report(told, `${agent.name}: instructions in ${show(agent.instructions)}`, 'run `npx ratified init`');
   }
 
