@@ -80,6 +80,8 @@ One command shows the push gate at work in a throwaway repo, before you set anyt
 npx ratified demo
 ```
 
+![The demo in a terminal: a push blocked before review, allowed after a CLEAN review, and blocked again after a later edit](stack/demo.gif)
+
 A scripted builder and reviewer stand in for the agents, so it makes no model calls and spends no tokens. The gate, the checks, the saved rounds and the review records are the real scripts from this package. You see, in order:
 
 1. The builder's change pass its checks and get saved as round 1.
