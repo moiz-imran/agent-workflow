@@ -42,9 +42,9 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/moiz-imran/agent-workflow.git"
+    "url": "git+https://github.com/moiz-imran/ratified.git"
   },
-  "homepage": "https://github.com/moiz-imran/agent-workflow#readme",
+  "homepage": "https://github.com/moiz-imran/ratified#readme",
   "engines": {
     "node": ">=20"
   }

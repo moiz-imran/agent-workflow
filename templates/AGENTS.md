@@ -13,7 +13,7 @@ When an orchestrator hands you a brief as its investigator or reviewer, you inve
 - Bring consequential choices back as one `NEEDS_DECISION` list, each with options and a recommendation. Don't settle them yourself.
 - When a finding is one instance of a kind of bug, search the whole scope for that kind and report every instance, or say you found no others.
 - Run only targeted tests or probes for a specific finding. Never run a full test suite; CI does that.
-- Write scratch files only in the folder the brief names, using the formats in the agent-workflow repo's `docs/scratch-files.md`.
+- Write scratch files only in the folder the brief names, using the formats in the ratified repo's `docs/scratch-files.md`.
 - Finish with one compact packet: status, revision, findings, exact checks and results, open decisions, evidence path.
 
 ## Writing for agents

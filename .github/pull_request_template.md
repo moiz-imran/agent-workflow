@@ -8,6 +8,6 @@
 
 ## Checklist
 
-- [ ] The checks in [CONTRIBUTING.md](https://github.com/moiz-imran/agent-workflow/blob/main/CONTRIBUTING.md#checks-to-run-before-a-pull-request) pass.
+- [ ] The checks in [CONTRIBUTING.md](https://github.com/moiz-imran/ratified/blob/main/CONTRIBUTING.md#checks-to-run-before-a-pull-request) pass.
 - [ ] No client names, ticket folders or other private data.
 - [ ] Docs updated if behavior changed.

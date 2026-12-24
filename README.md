@@ -1,12 +1,12 @@
-# agent-workflow
+# ratified
 
 How I run ticket work with AI agents: an orchestrator that decides, builders that write the code, fresh reviewers that check it, and scripts that refuse to let anything move on until the evidence is there. I use it on real client tickets.
 
-[![CI](https://github.com/moiz-imran/agent-workflow/actions/workflows/ci.yml/badge.svg)](https://github.com/moiz-imran/agent-workflow/actions/workflows/ci.yml)
+[![CI](https://github.com/moiz-imran/ratified/actions/workflows/ci.yml/badge.svg)](https://github.com/moiz-imran/ratified/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/moiz-imran/agent-workflow/badge)](https://scorecard.dev/viewer/?uri=github.com/moiz-imran/agent-workflow)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/moiz-imran/ratified/badge)](https://scorecard.dev/viewer/?uri=github.com/moiz-imran/ratified)
 
-[![The workflow: orchestrator, investigator, builder, review round, self review and gates](stack/stack.gif)](https://moiz-imran.github.io/agent-workflow/stack/)
+[![The workflow: orchestrator, investigator, builder, review round, self review and gates](stack/stack.gif)](https://moiz-imran.github.io/ratified/stack/)
 
 It isn't a framework. It's a playbook, a few skills, standards files, templates and some standard-library Python scripts wired in as hooks.
 
@@ -53,8 +53,8 @@ Use it when the work is big enough to justify the handoffs: real decisions, seve
 | [`adapters/t3/`](adapters/t3/README.md) | The T3 Code manifest: the `t3 thread` lines `pipeline.py` prints for T3. |
 | [`examples/document-followers/`](examples/document-followers/) | A ticket worked end to end: moving a document shouldn't lose its followers. From the first, two-agent version. |
 | [`eval/`](eval/README.md) | The evaluation harness: the workflow against one agent with a self-review, and one workflow version against another. |
-| [`stack/`](https://moiz-imran.github.io/agent-workflow/stack/) | The diagram above as a page. |
-| [`deck/`](https://moiz-imran.github.io/agent-workflow/deck/) | Slides from my talk *Building Agent Workflows for Better Code*, which presents this workflow. |
+| [`stack/`](https://moiz-imran.github.io/ratified/stack/) | The diagram above as a page. |
+| [`deck/`](https://moiz-imran.github.io/ratified/deck/) | Slides from my talk *Building Agent Workflows for Better Code*, which presents this workflow. |
 
 ### Scripts
 
@@ -105,7 +105,7 @@ Use this route to work from a Git checkout. `ratified` refuses to write into one
 
 1. **Get this repo** where the scripts and skills expect it:
    ```sh
-   git clone https://github.com/moiz-imran/agent-workflow ~/.ratified
+   git clone https://github.com/moiz-imran/ratified ~/.ratified
    ```
 2. **Choose who takes each role.** [`bin/roles.toml`](bin/roles.toml) has the defaults: an agent, a model and an effort per role. Put your own in `bin/roles.local.toml`.
 3. **Add the instructions.** Merge [`templates/CLAUDE.md`](templates/CLAUDE.md) into the instructions file of the agent you talk to (`~/.claude/CLAUDE.md` for Claude Code). Merge [`templates/AGENTS.md`](templates/AGENTS.md) into the file of each agent that investigates or reviews (`~/.codex/AGENTS.md` for Codex). Then edit them.
