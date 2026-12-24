@@ -5,10 +5,12 @@ Run: python3 -I ~/.ratified/bin/test_pipeline.py
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -16,7 +18,20 @@ import pipeline as P
 import ticket as T
 
 
+def roles_file_fits_the_guard():
+    """The Workflow Guard plugin (its own repo) reads roles.toml line by line, not with a TOML parser."""
+    text = (Path(__file__).resolve().parent / "roles.toml").read_text()
+    roles, cur = {}, None
+    for line in (re.sub("#.*", "", raw).strip() for raw in text.splitlines()):
+        if m := re.fullmatch(r"\[([\w.-]+)\]", line):
+            cur = roles[m[1]] = {}
+        elif m := re.fullmatch(r'(\w+)\s*=\s*(?:"([^"]*)"|(\[.*\]))', line):
+            cur[m[1]] = re.findall(r'"([^"]*)"', m[3]) if m[3] else m[2]
+    assert roles == tomllib.loads(text), "keep one-line values in roles.toml, or change the Workflow Guard parser too"
+
+
 def main():
+    roles_file_fits_the_guard()
     ticket = f"TST-{os.getpid()}"
     tmp_t = Path("/tmp") / ticket
     try:
