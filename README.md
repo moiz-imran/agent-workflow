@@ -72,6 +72,25 @@ Use it when the work is big enough to justify the handoffs: real decisions, seve
 | `raises.py` | Drafts the outcomes an external-service call can return, for the decision that says how each is handled. |
 | `corpus-diff.py` | Runs a parser or matcher over a fixed set of real inputs before and after a repair, so silent behaviour changes show up. |
 
+## Watch the gate first
+
+One command shows the push gate at work in a throwaway repo, before you set anything up:
+
+```sh
+npx ratified demo
+```
+
+A scripted builder and reviewer stand in for the agents, so it makes no model calls and spends no tokens. The gate, the checks, the saved rounds and the review records are the real scripts from this package. You see, in order:
+
+1. The builder's change pass its checks and get saved as round 1.
+2. `git push` blocked, because that tree has no CLEAN receipt.
+3. A fresh reviewer return a Blocking finding.
+4. The repair, a second review that comes back CLEAN, and a receipt for that exact tree.
+5. The push allowed.
+6. A one-line edit after the review, and the push blocked again.
+
+It needs Git and Python 3.11 or newer. It runs in a temporary folder with its own `HOME`, so your setup is never touched, and it deletes what it made when it ends. `--keep` leaves the repo and ticket folder for you to look at, and `--fast` drops the pauses.
+
 ## Set it up
 
 You need the agents your `roles.toml` names, Git, and Python 3.11 or newer. My defaults use [Claude Code](https://code.claude.com/docs/en/setup) and the [Codex CLI](https://github.com/openai/codex), signed in. macOS and Linux are tested; on Windows, use WSL.
@@ -162,6 +181,8 @@ python3 -I bin/review-gate.py test
 python3 -B -m unittest discover -s eval/tests
 npm test
 ```
+
+To record the demo as a GIF, install [VHS](https://github.com/charmbracelet/vhs) and run `sh cli/record-demo.sh`. It packs this checkout, plays [`cli/demo.tape`](cli/demo.tape) and writes `stack/demo.gif`.
 
 [CONTRIBUTING.md](CONTRIBUTING.md) lists every check that CI runs. Agents that change this repo should read [`AGENTS.md`](AGENTS.md). It is not one of the templates you install.
 

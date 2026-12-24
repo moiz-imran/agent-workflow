@@ -19,7 +19,7 @@ A published playbook for ticket work across Claude and Codex: an orchestrator, C
 | `clients/example/review.md` | Example client add-on. Real client folders are git-ignored. |
 | `bin/` | The scripts (`review-gate.py`, `checks.py`, `round.py`, `ticket.py`, `outcomes.py`, `fieldrefs.py`, `raises.py`, `corpus-diff.py`) and their config (`gates.toml`, `checks.toml`). |
 | `bin/test_tools.py`, `bin/test_fieldrefs.py` | Self-check scripts for `bin/`. |
-| `cli/` | The `ratified` npm command (`index.mjs`: `init`, `update`, `doctor`) and its tests (`test.mjs`). `package.json` `files` lists what the package ships. |
+| `cli/` | The `ratified` npm command (`index.mjs`: `init`, `update`, `doctor`, `demo`), the demo (`demo.mjs`, with its scripted agents), its tests (`test.mjs`) and the demo recording (`demo.tape`, `record-demo.sh`). `package.json` `files` lists what the package ships. |
 | `docs/` | `scratch-files.md` (scratch file formats) and `hosts.md` (Claude Code, T3 Code, Orca). |
 | `adapters/` | One folder per host. `pipeline.py` reads each one's `host.toml`. `orca/` also holds scripts for Orca hooks and automations. |
 | `examples/document-followers/` | One ticket worked end to end, from the first version. |

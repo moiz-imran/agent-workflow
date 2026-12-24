@@ -5,6 +5,7 @@
  *   npx ratified init [--host orca|t3] [--dry-run] [--force]
  *   npx ratified@latest update [--dry-run] [--force]
  *   npx ratified doctor
+ *   npx ratified demo [--fast] [--keep]
  *
  * ~/.ratified/.install.json records a hash of everything written. On the next run, a file that still
  * matches its hash is ours to replace. Any other file was edited by the user: it stays as it is and is
@@ -21,6 +22,7 @@ import { homedir } from 'node:os';
 import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { demo, DemoError } from './demo.mjs';
 
 const PKG = join(dirname(fileURLToPath(import.meta.url)), '..');
 const VERSION = JSON.parse(readFileSync(join(PKG, 'package.json'), 'utf8')).version;
@@ -435,34 +437,44 @@ const USAGE = `Usage:
   npx ratified init [--host <name>] [--dry-run] [--force]   install, or repair an install
   npx ratified@latest update [--dry-run] [--force]          move to the newest version
   npx ratified doctor                                       check the install
+  npx ratified demo [--fast] [--keep]                       watch the gate block and allow pushes, with fake agents
 
   --host      the app that starts workers: orca (default) or t3
   --dry-run   print every change and write nothing
-  --force     replace files you edited, after saving a copy of each`;
+  --force     replace files you edited, after saving a copy of each
+  --fast      demo: print without pauses
+  --keep      demo: keep the temporary repo and ticket folder to look at`;
 
 function main() {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
     options: {
       host: { type: 'string' }, 'dry-run': { type: 'boolean' }, force: { type: 'boolean' },
+      fast: { type: 'boolean' }, keep: { type: 'boolean' },
       help: { type: 'boolean', short: 'h' }, version: { type: 'boolean', short: 'v' },
     },
   });
   const [command, ...extra] = positionals;
   if (values.version) return console.log(VERSION);
   if (values.help) return console.log(USAGE);
-  if (extra.length || !['init', 'update', 'doctor'].includes(command) || (values.host !== undefined && command !== 'init')) {
+  const demoOnly = (values.fast || values.keep) && command !== 'demo';
+  if (extra.length || !['init', 'update', 'doctor', 'demo'].includes(command) || demoOnly
+      || (values.host !== undefined && command !== 'init')) {
     console.error(USAGE);
     return 2;
   }
   if (process.platform === 'win32') throw new Stop('Windows is not supported directly. Run this inside WSL');
+  if (command === 'demo') {
+    const live = process.stdout.isTTY && !process.env.CI;
+    return demo({ pause: live && !values.fast ? 400 : 0, keep: values.keep, color: live && !process.env.NO_COLOR });
+  }
   return command === 'doctor' ? doctor() : sync(command, values);
 }
 
 try {
   process.exitCode = main() ?? 0;
 } catch (e) {
-  if (!(e instanceof Stop) && !e.code?.startsWith?.('ERR_PARSE_ARGS')) throw e;
+  if (!(e instanceof Stop || e instanceof DemoError) && !e.code?.startsWith?.('ERR_PARSE_ARGS')) throw e;
   console.error(`ratified: ${e.message}`);
   process.exitCode = 1;
 }
