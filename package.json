@@ -1,0 +1,51 @@
+{
+  "name": "ratified",
+  "version": "0.0.1",
+  "description": "Ticket workflow for Claude Code and Codex: builders write, fresh reviewers check, and gates block a push until the review is clean",
+  "type": "module",
+  "bin": {
+    "ratified": "cli/index.mjs"
+  },
+  "scripts": {
+    "test": "node --test cli/test.mjs"
+  },
+  "files": [
+    "cli/index.mjs",
+    "bin/*.py",
+    "bin/*.toml",
+    "!bin/*.local.toml",
+    "!bin/test_*.py",
+    "skills",
+    "templates",
+    "standards",
+    "docs",
+    "adapters",
+    "clients/example/review.md",
+    "ticket-workflow.md",
+    "delegation.md",
+    "!**/__pycache__",
+    "!**/.orca",
+    "!**/node_modules",
+    "!**/.DS_Store"
+  ],
+  "keywords": [
+    "claude-code",
+    "codex",
+    "ai-agent",
+    "code-review",
+    "workflow",
+    "hooks",
+    "orca",
+    "cli"
+  ],
+  "author": "Moiz Imran",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/moiz-imran/agent-workflow.git"
+  },
+  "homepage": "https://github.com/moiz-imran/agent-workflow#readme",
+  "engines": {
+    "node": ">=20"
+  }
+}

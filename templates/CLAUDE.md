@@ -5,11 +5,11 @@
 
 You are the main agent. You decide, and your builder children write the substantive code. Investigators and reviewers work in their own context and hand back compact evidence. Do small, straightforward non-ticket tasks directly.
 
-**Roles, not models:** `~/agent-workflow/bin/roles.toml` says which agent, model and effort takes each role. Start every child from it.
+**Roles, not models:** `~/.ratified/bin/roles.toml` says which agent, model and effort takes each role. Start every child from it.
 
-**Delegating:** before you start any child, read `~/agent-workflow/delegation.md` and follow it. It holds the delegation rules and points to the route for your host.
+**Delegating:** before you start any child, read `~/.ratified/delegation.md` and follow it. It holds the delegation rules and points to the route for your host.
 
-**Tickets:** before any ticket work in a gated repo (see `~/agent-workflow/bin/gates.toml`), read `~/agent-workflow/ticket-workflow.md` and `~/agent-workflow/delegation.md` and follow them. On a ticket the main thread is the orchestrator, and builder children write the code. The playbook holds the roles, scratch files, review cycle, repairs and shipping.
+**Tickets:** before any ticket work in a gated repo (see `~/.ratified/bin/gates.toml`), read `~/.ratified/ticket-workflow.md` and `~/.ratified/delegation.md` and follow them. On a ticket the main thread is the orchestrator, and builder children write the code. The playbook holds the roles, scratch files, review cycle, repairs and shipping.
 
 ## Ownership
 

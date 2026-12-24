@@ -29,11 +29,11 @@ Effort can be tuned in the request: "quick pass" (only high-confidence blocking 
 
 ## Client add-on and standards
 
-Read `~/agent-workflow/clients/<owner>/review.md`, where `<owner>` is the owner part of the origin URL in lower case. It may name: a repo table and per-repo quirks, a rules file of settled decisions, the design-doc source and its index, commit/branch/ticket conventions, and related repos. With no add-on, use the defaults here and say in the review that no add-on exists.
+Read `~/.ratified/clients/<owner>/review.md`, where `<owner>` is the owner part of the origin URL in lower case. It may name: a repo table and per-repo quirks, a rules file of settled decisions, the design-doc source and its index, commit/branch/ticket conventions, and related repos. With no add-on, use the defaults here and say in the review that no add-on exists.
 
 Read these layers in full at the reviewed revision:
 
-1. **Baseline:** `~/agent-workflow/standards/backend.md`.
+1. **Baseline:** `~/.ratified/standards/backend.md`.
 2. **Repo layer:** the repo's `AGENTS.md` and `CONTRIBUTING.md` (or `CLAUDE.md` and docs it points to), plus any rules file the add-on names. A repo with none of these takes conventions from neighbouring code; say so.
 
 Where layers cover the same topic, the repo layer wins, and the add-on's settled decisions win over both: don't re-litigate them. A contradiction goes in the review notes, never as a finding. Each standards finding cites its source: `baseline §<n>`, the repo doc's section, or the rule. On a client's PR, word baseline-only findings as plain reasoning without citing the baseline doc.
@@ -57,7 +57,7 @@ Return compact evidence-backed findings and one JSON summary; omit the walkthrou
 
 ## Workflow
 
-**A reviewer worker does the review in standalone mode too, unless the user says otherwise in this request.** It may have no network, so you do the fetching: steps 1, 3 and 4, writing the diff, file list, prior reviews and replies, and design-doc excerpts (with page versions) to a scratch file, and running `git fetch origin <head SHA>` in a local checkout of the repo. Then one read-only worker, started as the `reviewer` role in `~/agent-workflow/bin/roles.toml` through the route `~/agent-workflow/delegation.md` gives for this host, does steps 2 and 5 from that file and `git show <head SHA>:<path>` (an exception to the local-read guardrail). The brief names the PR, head and base SHAs, checkout, scratch file, add-on path and any `Related:` checkouts. Check its findings against the cited code. Apply the realistic-path bar and the re-review rules in step 4 to each finding, and drop each finding that fails them. List the dropped findings with a one-line reason in chat, never on GitHub. Then do steps 6 and 7 yourself; the worker never writes to GitHub. If the reviewer's agent is unavailable or the delegation fails, stop and tell the user. Internal mode is unaffected.
+**A reviewer worker does the review in standalone mode too, unless the user says otherwise in this request.** It may have no network, so you do the fetching: steps 1, 3 and 4, writing the diff, file list, prior reviews and replies, and design-doc excerpts (with page versions) to a scratch file, and running `git fetch origin <head SHA>` in a local checkout of the repo. Then one read-only worker, started as the `reviewer` role in `~/.ratified/bin/roles.toml` through the route `~/.ratified/delegation.md` gives for this host, does steps 2 and 5 from that file and `git show <head SHA>:<path>` (an exception to the local-read guardrail). The brief names the PR, head and base SHAs, checkout, scratch file, add-on path and any `Related:` checkouts. Check its findings against the cited code. Apply the realistic-path bar and the re-review rules in step 4 to each finding, and drop each finding that fails them. List the dropped findings with a one-line reason in chat, never on GitHub. Then do steps 6 and 7 yourself; the worker never writes to GitHub. If the reviewer's agent is unavailable or the delegation fails, stop and tell the user. Internal mode is unaffected.
 
 ### 1. Resolve the PR
 - A number or URL given: use it. A bare number uses `gh repo view --json nameWithOwner --jq '.nameWithOwner'`; a short `repo#number` maps through the add-on's repo table.

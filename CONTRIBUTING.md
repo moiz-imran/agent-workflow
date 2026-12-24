@@ -6,6 +6,7 @@ This repo is a published playbook that I use for my own ticket work. Issues and 
 
 - Python 3.11 or newer. The scripts use only the standard library.
 - ruff 0.17.6 for lint: `pip install ruff==0.17.6`. The version must match `required-version` in `ruff.toml`.
+- Node 20 or newer, only for the installer in `cli/`. It has no dependencies, so there is no `npm install`.
 
 There is no install or build step. Clone the repo and run the commands below from its root.
 
@@ -21,9 +22,10 @@ python3 -I bin/probe.py test
 python3 -I adapters/orca/due.py test
 python3 -B -m unittest discover -s eval/tests
 python3 -B eval/run.py preflight
+npm test
 ```
 
-The `bin/` and adapter checks print `ok`. CI runs the same list on Python 3.11 and the newest stable Python.
+The `bin/` and adapter checks print `ok`. CI runs the Python checks on Python 3.11 and the newest stable Python, and `npm test` on Node 20 and 24.
 
 Do not run the live eval commands (`--live`). They need signed-in agents and spend subscription usage.
 
@@ -38,7 +40,11 @@ Do not run the live eval commands (`--live`). They need signed-in agents and spe
 
 ## Commits
 
-Use [Conventional Commits](https://www.conventionalcommits.org/) with an optional scope, for example `feat(eval): ...`, `fix: ...` or `docs: ...`. The body says why.
+Use [Conventional Commits](https://www.conventionalcommits.org/) with an optional scope, for example `feat(eval): ...`, `fix: ...` or `docs: ...`. The body says why. The pull request title follows the same format, because it becomes the squash commit.
+
+## Releases
+
+[release-please](https://github.com/googleapis/release-please) reads the commits on `main` and keeps a release pull request open. When the maintainer merges it, `.github/workflows/release.yml` publishes the `ratified` package to npm. Do not change the version in `package.json` by hand.
 
 ## Review
 

@@ -57,7 +57,7 @@ Live runs spend subscription usage. `--repeats` defaults to `1` with `--live` (a
 - Each trial gets a temporary HOME, its own agent configuration, a private copy of Codex `auth.json` (and Antigravity token when `--planner antigravity:...` is set) and a local bare origin named after the case. API and provider variables are removed. The Claude OAuth token stays. Auth copies are removed after a trial unless you pass `--keep`.
 - This is configuration isolation, not an OS sandbox. Agents keep filesystem and network access. Never run untrusted fixtures.
 - The workflow's scripts use fixed paths in `/tmp`: `/tmp/<ticket>`, `/tmp/agent-review-receipts` and `/tmp/agent-checks-cache`. Each trial uses its own ticket id (`EVAL-<digits>`). After the trial the harness copies the ticket folder to `logs/scratch-final/`, then deletes the folder, the trial's receipts and its checks cache entry.
-- Each live trial's `/tmp/EVAL-*` folder holds a `.eval-trial` marker file. The gate hook's archive, the Ticket Board and `eval/stats.py` skip folders that hold it, so a hook in your own sessions does not copy a trial into your real `~/agent-workflow/clients/`. Older copies of the workflow do not know the marker.
+- Each live trial's `/tmp/EVAL-*` folder holds a `.eval-trial` marker file. The gate hook's archive, the Ticket Board and `eval/stats.py` skip folders that hold it, so a hook in your own sessions does not copy a trial into your real `~/.ratified/clients/`. Older copies of the workflow do not know the marker.
 - The workflow arm can still read your real `/tmp/<ticket>` folders, because they share `/tmp`. Treat live logs as sensitive.
 
 ## Read the results

@@ -1,4 +1,4 @@
-"""Run: python3 -I ~/agent-workflow/bin/test_fieldrefs.py"""
+"""Run: python3 -I ~/.ratified/bin/test_fieldrefs.py"""
 import os
 import subprocess
 import sys

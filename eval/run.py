@@ -227,11 +227,13 @@ def install(ref, home, trial_dir, case, args):
     The eval folder and client add-ons stay out, so an agent can't read hidden tests or client rules.
     """
     sha = resolve(ref)
-    aw = home / "agent-workflow"
+    aw = home / ".ratified"
     aw.mkdir(parents=True)
     archive = subprocess.run(["git", "-C", str(ROOT), "archive", sha, "--", ".", ":(exclude)eval", ":(exclude)clients"],
                              capture_output=True, check=True).stdout
     subprocess.run(["tar", "-x", "-C", str(aw)], input=archive, check=True)
+    if "~/agent-workflow/" in (aw / "templates" / "CLAUDE.md").read_text():
+        (home / "agent-workflow").symlink_to(aw.name)  # a ref from before the move to ~/.ratified
     claude, codex = home / ".claude", home / ".codex"
     shutil.copy(aw / "templates" / "CLAUDE.md", claude / "CLAUDE.md")
     shutil.copy(aw / "templates" / "AGENTS.md", codex / "AGENTS.md")
@@ -446,7 +448,7 @@ def forget_receipts(origin):
 
 def setup_workflow_checkpoint(case, trial_dir, repo, env, ticket, args):
     """Initialize ticket scratch state from a saved checkpoint commit at round 1."""
-    aw_bin = Path(env["HOME"]) / "agent-workflow" / "bin"
+    aw_bin = Path(env["HOME"]) / ".ratified" / "bin"
     pipeline = [sys.executable, "-I", str(aw_bin / "pipeline.py")]
     r = subprocess.run([*pipeline, "init", "--ticket", ticket, "--base", "base", "--repo", str(repo), "--small"],
                        cwd=repo, env=env, check=False, capture_output=True, text=True)
@@ -655,7 +657,7 @@ def workflow_facts(trial_dir, repo, origin):
         receipt_repo = json.loads(receipt.read_text()).get("repo") if receipt.exists() else None
     except ValueError:
         receipt_repo = None
-    overrides = trial_dir / "home" / "agent-workflow" / "gate-overrides.log"
+    overrides = trial_dir / "home" / ".ratified" / "gate-overrides.log"
     rows = [line.split("\t") for line in overrides.read_text().splitlines()] if overrides.exists() else []
     statuses = re.findall(r"(?m)^Status: (\w+)", "\n".join(f.read_text() for f in ledgers))
     return {

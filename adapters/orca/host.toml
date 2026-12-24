@@ -15,3 +15,13 @@ deps = " --deps '[\"{task}\"]'"     # empty when the host has no task dependenci
 worker_id = "dispatch:<dispatch id>"  # what `pipeline.py set --builder` takes, as printed
 
 [providers]  # role agent -> the host's name for it. A missing agent keeps its own name.
+
+[install]  # `npx ratified` prints the steps after an install, and `ratified doctor` runs the check
+check = "command -v orca"
+about = "install the plugins. Orca prints a command that approves each one. The last step is optional: it hides unused skills from workers."
+steps = [
+  "orca plugin install ~/.ratified/adapters/orca/workflow-guard",
+  "orca plugin install ~/.ratified/adapters/orca/ticket-board",
+  "orca plugin install ~/.ratified/adapters/orca/difftour",
+  "python3 -I ~/.ratified/adapters/orca/worker-settings.py",
+]

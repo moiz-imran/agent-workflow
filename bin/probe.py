@@ -25,7 +25,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-HOME = Path.home() / "agent-workflow"
+HOME = Path.home() / ".ratified"
 COMBINED = HOME / "outcomes.csv"
 OUT = HOME / "probe"
 LEGACY_CLEAN = {"CLEAN", "APPROVE", "approved", "approve"}  # pre-2026-11-19 round labels

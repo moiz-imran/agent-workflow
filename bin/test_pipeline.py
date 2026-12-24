@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Self-check for pipeline.py: walks one ticket through every phase on a throwaway repo.
 
-Run: python3 -I ~/agent-workflow/bin/test_pipeline.py
+Run: python3 -I ~/.ratified/bin/test_pipeline.py
 """
 import json
 import os

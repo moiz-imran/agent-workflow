@@ -1,5 +1,5 @@
 // Workflow rules CLAUDE.md can only ask for, enforced on every Orca launch.
-// The policy is ~/agent-workflow/bin/roles.toml (+ optional roles.local.toml): the models each agent may run,
+// The policy is ~/.ratified/bin/roles.toml (+ optional roles.local.toml): the models each agent may run,
 // and their efforts.
 import { appendFile } from 'node:fs/promises'
 import { existsSync, readFileSync } from 'node:fs'
@@ -7,11 +7,11 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
 
-const ROLES_FILE = join(homedir(), 'agent-workflow', 'bin', 'roles.toml')
-const ROLES_LOCAL_FILE = join(homedir(), 'agent-workflow', 'bin', 'roles.local.toml')
+const ROLES_FILE = join(homedir(), '.ratified', 'bin', 'roles.toml')
+const ROLES_LOCAL_FILE = join(homedir(), '.ratified', 'bin', 'roles.local.toml')
 // Lean worker profile: hides unused skills and claude.ai connectors. Chat sessions are not hooked.
-const WORKER_SETTINGS = join(homedir(), 'agent-workflow', 'bin', 'worker-settings.json')
-const STATUS_LOG = join(homedir(), 'agent-workflow', 'agent-status.ndjson')
+const WORKER_SETTINGS = join(homedir(), '.ratified', 'bin', 'worker-settings.json')
+const STATUS_LOG = join(homedir(), '.ratified', 'agent-status.ndjson')
 
 export type Role = { agent: string; model: string; effort?: string; efforts?: string[] }
 export type Roles = Record<string, Role>

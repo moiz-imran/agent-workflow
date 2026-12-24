@@ -15,7 +15,7 @@ human-rows:  a PR of yours for a ticket in outcomes.csv has
              Needs no --mark: the rows it asks for close it.
 --mark records now as the last run; the automation's agent runs it when it finishes.
 
-shortcut: stamps are mtimes of files in ~/agent-workflow/.state; no history kept.
+shortcut: stamps are mtimes of files in ~/.ratified/.state; no history kept.
 """
 import csv
 import json
@@ -27,7 +27,7 @@ import tomllib
 from datetime import datetime
 from pathlib import Path
 
-HOME = Path.home() / "agent-workflow"
+HOME = Path.home() / ".ratified"
 STATE = HOME / ".state"
 
 

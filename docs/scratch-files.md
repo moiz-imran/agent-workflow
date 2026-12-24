@@ -45,4 +45,4 @@ date,ticket,repo,round,snapshot,blocking,should_fix,accepted,rejected,repair_reg
 
 ## Keeping evidence
 
-`/tmp` gets wiped. After a CLEAN review, `review-gate.py guide` copies the ledgers, decisions, guide, `outcomes.csv` and receipt to `~/agent-workflow/clients/<origin owner>/evidence/<ticket>/<checkout>-<tree>/`, and `review-gate.py archive` copies whole ticket folders under `clients/<owner>/tickets/`. Those folders are yours: they hold private code context, so never commit or publish them. The repo's `.gitignore` excludes them.
+`/tmp` gets wiped. After a CLEAN review, `review-gate.py guide` copies the ledgers, decisions, guide, `outcomes.csv` and receipt to `~/.ratified/clients/<origin owner>/evidence/<ticket>/<checkout>-<tree>/`, and `review-gate.py archive` copies whole ticket folders under `clients/<owner>/tickets/`. Those folders are yours: they hold private code context, so never commit or publish them. The repo's `.gitignore` excludes them.
