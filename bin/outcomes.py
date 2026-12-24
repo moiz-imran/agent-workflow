@@ -9,8 +9,8 @@
   python3 -I outcomes.py version
 
 Rows are written to /tmp/<ticket>/outcomes.csv (writable from the Codex sandbox).
-review-gate.py archive copies every ticket folder to ~/agent-workflow/clients/<owner>/tickets/
-and rebuilds each client's outcomes.csv and the combined ~/agent-workflow/outcomes.csv; stats runs that first, then
+review-gate.py archive copies every ticket folder to ~/.ratified/clients/<owner>/tickets/
+and rebuilds each client's outcomes.csv and the combined ~/.ratified/outcomes.csv; stats runs that first, then
 reads the combined file, so in-progress tickets are included.
 Every row ends with `workflow`: a short hash of the workflow files (WORKFLOW_FILES) when it was written,
 so stats can group rounds by the workflow version that ran them. Rows before 2026-12 have none.
@@ -36,7 +36,7 @@ HUMAN_STATUS = {"APPROVED", "CHANGES_REQUESTED", "NO_REVIEW"}
 LEGACY = {"REPAIR_REQUIRED": "FINDINGS", "NOT_CLEAN": "FINDINGS", "CHANGES_NEEDED": "FINDINGS",
           "NEEDS_OPUS": "NEEDS_DECISION", "FINAL_REVIEW_PENDING": "INCOMPLETE", "PUSHED_NO_REVIEW": "NO_REVIEW"}
 REPO_ALIASES = {}  # old short repo names -> directory names, if your history has any
-COMBINED = Path.home() / "agent-workflow" / "outcomes.csv"
+COMBINED = Path.home() / ".ratified" / "outcomes.csv"
 HERE = Path(__file__).resolve().parent
 WORKFLOW_FILES = ["ticket-workflow.md", "delegation.md", "standards/*.md", "clients/*/*.md", "bin/*.py", "bin/*.toml",
                   "~/.claude/CLAUDE.md", "~/.claude/skills/*review*/SKILL.md", "~/.codex/skills/*review*/SKILL.md",
@@ -45,7 +45,7 @@ WORKFLOW_FILES = ["ticket-workflow.md", "delegation.md", "standards/*.md", "clie
 
 def workflow_version():
     """8-hex hash over the workflow files' names and contents; test files and backups don't count."""
-    h, root = hashlib.sha256(), Path.home() / "agent-workflow"
+    h, root = hashlib.sha256(), Path.home() / ".ratified"
     for pat in WORKFLOW_FILES:
         base, pat = (Path.home(), pat[2:]) if pat.startswith("~/") else (root, pat)
         for f in sorted(base.glob(pat)):
@@ -86,7 +86,7 @@ def add(a):
     path = Path("/tmp") / a.ticket / "outcomes.csv"
     path.parent.mkdir(parents=True, exist_ok=True)
     for name in ("outcomes.csv", CHANGES_FILE):
-        archived = sorted((Path.home() / "agent-workflow" / "clients").glob(f"*/tickets/{a.ticket}/{name}"))
+        archived = sorted((Path.home() / ".ratified" / "clients").glob(f"*/tickets/{a.ticket}/{name}"))
         if not (path.parent / name).exists() and archived:  # scratch folder gone: archive would copy a one-row file over the old rows
             shutil.copy(archived[0], path.parent / name)
     if not human and path.exists():

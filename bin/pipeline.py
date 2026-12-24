@@ -54,7 +54,7 @@ import ticket as T
 from checks import load_toml
 
 RECEIPTS = Path("/tmp").resolve() / "agent-review-receipts"  # review-gate.py writes these
-OVERRIDES = Path.home() / "agent-workflow" / "gate-overrides.log"  # review-gate.py logs each approved skip here
+OVERRIDES = Path.home() / ".ratified" / "gate-overrides.log"  # review-gate.py logs each approved skip here
 
 ROLES = load_toml(HERE / "roles.toml")
 def load_host(local):
@@ -177,7 +177,7 @@ def check_models(roles=ROLES, host=HOST, runner=None):
 
 # The design check and the planner both list how a new step combines with existing steps on the same input.
 COMBINE = "For each existing step that works on the same input as a new step (such as an existing strip or normalisation), say whether the ticket settles how they combine: which runs first, and whether both apply. For each one it settles, quote the ticket sentence. A quote settles it only when it names that step or its output: a general word such as 'normalisation' does not say whether a strip is part of it. When no quote settles it, write '- Ask <n>: <question>' with options and a recommendation. "
-PLAYBOOK = "~/agent-workflow/ticket-workflow.md"
+PLAYBOOK = "~/.ratified/ticket-workflow.md"
 READ_ALL = f"Read {PLAYBOOK} first and follow your role in it."
 # Builders and planners read only their sections: the rest of the playbook is the orchestrator's.
 READ = {"builder": f"Read only these sections of {PLAYBOOK}: Roles, After implementing, Repairing findings. The rest is the orchestrator's.",
@@ -190,7 +190,7 @@ LATE_ROUND = 4  # from this round on, a new finding in code no repair touched is
 DELTA_LINES, DELTA_FILES = 50, 3
 DOCS_SWEEP = ("Before each review, list each behavior the change adds, changes or removes. Search docs, runbooks, "
               "docstrings, comments and test names for each one, and fix every stale description in one pass. ")
-CLIENT_RULES = ("Read the client add-on (~/agent-workflow/clients/<origin owner>/review.md) and the standards and rubric "
+CLIENT_RULES = ("Read the client add-on (~/.ratified/clients/<origin owner>/review.md) and the standards and rubric "
                 "it names: the reviewer judges your code by them.")
 
 
@@ -451,7 +451,7 @@ def plan(ticket, folder, s, final, write=True):
     if cur_slice and n > last_slice_round and clean_now(folder, r, (st, n)):
         return 2, f"slice-done {cur_slice}", (
             f"{name} slice {cur_slice} is CLEAN: commit slice {cur_slice} in {r} and run "
-            f"`python3 -I ~/agent-workflow/bin/pipeline.py advance-slice --ticket {ticket} --repo {r}`"), None, []
+            f"`python3 -I ~/.ratified/bin/pipeline.py advance-slice --ticket {ticket} --repo {r}`"), None, []
     if cur_slice:
         idx = all_s.index(cur_slice)
         eff_base = s_done[all_s[idx - 1]] if idx > 0 else s["base"]
@@ -560,7 +560,7 @@ def plan(ticket, folder, s, final, write=True):
            "Blocking. Report any other new finding there as Minor.")] if rnd >= LATE_ROUND else []),
         *([f"Integrity observations: {notes}. Each entry is a lead to judge, not a finding."] if notes.exists() else []),
         f"Role: independent read-only reviewer for round {rnd} ({review_type}) of {name}. " + scope_note
-        + "Review only the Checkout under the review-loop skill rules and the client add-on rubric (~/agent-workflow/clients/<owner>/review.md). "
+        + "Review only the Checkout under the review-loop skill rules and the client add-on rubric (~/.ratified/clients/<owner>/review.md). "
         "Read Related repos only for contract context. Never edit any repo.",
         f"Write your structured verdict JSON to {verdict_file} with keys: "
         '{"snapshot": "<40-char tree>", "scope": "' + scope + '", "review_type": "' + review_type + '", '
@@ -986,10 +986,10 @@ def main():
             rnd = phase.removeprefix("review r")
             rname = T.repo_name(checkout)
             if task:
-                print(f"then: python3 -I ~/agent-workflow/bin/pipeline.py set --ticket {a.ticket}{task}")
-            print(f"after reviewer finishes: python3 -I ~/agent-workflow/bin/pipeline.py record-review --ticket {a.ticket} --repo {checkout} --round {rnd} --verdict {folder}/{rname}-round-{rnd}-verdict.json")
+                print(f"then: python3 -I ~/.ratified/bin/pipeline.py set --ticket {a.ticket}{task}")
+            print(f"after reviewer finishes: python3 -I ~/.ratified/bin/pipeline.py record-review --ticket {a.ticket} --repo {checkout} --round {rnd} --verdict {folder}/{rname}-round-{rnd}-verdict.json")
         elif task or is_build:
-            print(f"then: python3 -I ~/agent-workflow/bin/pipeline.py set --ticket {a.ticket}{task}"
+            print(f"then: python3 -I ~/.ratified/bin/pipeline.py set --ticket {a.ticket}{task}"
                   + (f" --builder {HOST['worker_id']} --repo {checkout}" if is_build else ""))
     else:
         print(*out, sep="\n")

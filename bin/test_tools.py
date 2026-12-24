@@ -1,6 +1,6 @@
 """Self-check for checks.py, round.py, outcomes.py, corpus-diff.py, raises.py, ticket.py and the review-gate.py hooks.
 
-Run: python3 -I ~/agent-workflow/bin/test_tools.py
+Run: python3 -I ~/.ratified/bin/test_tools.py
 """
 import json
 import os
@@ -209,9 +209,9 @@ def main():
     # A human row for an archived ticket whose /tmp folder is gone keeps the archived round rows.
     gone, home = f"{TICKET}-gone", d / "home"
     shutil.rmtree(f"/tmp/{gone}", ignore_errors=True)
-    (home / "agent-workflow" / "clients" / "c" / "tickets" / gone).mkdir(parents=True)
-    (home / "agent-workflow" / "clients" / "c" / "tickets" / gone / "outcomes.csv").write_text(f"2026-11-01,{gone},demo-repo,1,,,,,,,CLEAN,,,,\n")
-    (home / "agent-workflow" / "clients" / "c" / "tickets" / gone / "human-changes.csv").write_text(f"2026-11-01,{gone},demo-repo,docs,old\n")
+    (home / ".ratified" / "clients" / "c" / "tickets" / gone).mkdir(parents=True)
+    (home / ".ratified" / "clients" / "c" / "tickets" / gone / "outcomes.csv").write_text(f"2026-11-01,{gone},demo-repo,1,,,,,,,CLEAN,,,,\n")
+    (home / ".ratified" / "clients" / "c" / "tickets" / gone / "human-changes.csv").write_text(f"2026-11-01,{gone},demo-repo,docs,old\n")
     add = [sys.executable, "-I", str(BIN / "outcomes.py"), "add", "--ticket", gone, *human[4:], "--pr-lines", "9"]
     assert subprocess.run(add, cwd=repo, check=False, capture_output=True, env={**os.environ, "HOME": str(home)}).returncode == 0
     assert [r.split(",")[3] for r in Path(f"/tmp/{gone}/outcomes.csv").read_text().splitlines()] == ["1", "human"]

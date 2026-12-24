@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 -I \"$HOME/agent-workflow/bin/review-gate.py\"",
+            "command": "python3 -I \"$HOME/.ratified/bin/review-gate.py\"",
             "timeout": 60
           }
         ]

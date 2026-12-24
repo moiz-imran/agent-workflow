@@ -9,13 +9,13 @@ Arguments: `$ARGUMENTS`: optional `--internal`, plus either `--working-tree` (op
 
 ## Client add-on
 
-Read `~/agent-workflow/clients/<owner>/review.md`, where `<owner>` is the owner part of the checkout's origin URL in lower case. It may name: standards docs and checklist skills per kind of change, nit rules, related repos, and design-doc sources. With no add-on, use the defaults below and say in the review that no add-on exists.
+Read `~/.ratified/clients/<owner>/review.md`, where `<owner>` is the owner part of the checkout's origin URL in lower case. It may name: standards docs and checklist skills per kind of change, nit rules, related repos, and design-doc sources. With no add-on, use the defaults below and say in the review that no add-on exists.
 
 ## Standards layers
 
 Read both layers in full (every section, not a keyword search) at the reviewed revision:
 
-1. **Baseline:** `~/agent-workflow/standards/frontend.md`.
+1. **Baseline:** `~/.ratified/standards/frontend.md`.
 2. **Repo layer:** the frontend docs and checklist skills the add-on lists. With no add-on, the repo's `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md` and any `docs/*STANDARDS*` file. Run any checklist skill it names (Skill tool in Claude Code; read its `SKILL.md` in full in Codex).
 
 Where both layers cover the same topic, the repo layer wins. A direct contradiction goes in the ledger or review notes, never as a finding. Each standards finding cites its source: `baseline §<n>` or the repo doc's section. A finding backed only by the baseline is a minor WARN unless it is marked **(major)** there or meets the major bar on its own.
@@ -91,7 +91,7 @@ If the diff crosses into another repo (request/response types, endpoint paths, q
 
 ## Gather findings
 
-**A reviewer worker gathers the findings in every mode, unless the user says otherwise in this request.** Start it as the `reviewer` role in `~/agent-workflow/bin/roles.toml`, through your host's route (`~/agent-workflow/delegation.md` gives it). If you are already that worker, do it here. One self-contained read-only brief: repo, PR number or working-tree target, head and base SHAs, current GitHub user and author, CI result, mode, prior-round context, the add-on path and any `Checkout:`/`Related:` lines. The gatherer never writes to GitHub. If the reviewer's agent is unavailable or the delegation fails, stop and tell the user.
+**A reviewer worker gathers the findings in every mode, unless the user says otherwise in this request.** Start it as the `reviewer` role in `~/.ratified/bin/roles.toml`, through your host's route (`~/.ratified/delegation.md` gives it). If you are already that worker, do it here. One self-contained read-only brief: repo, PR number or working-tree target, head and base SHAs, current GitHub user and author, CI result, mode, prior-round context, the add-on path and any `Checkout:`/`Related:` lines. The gatherer never writes to GitHub. If the reviewer's agent is unavailable or the delegation fails, stop and tell the user.
 
 The gatherer runs all three angles and returns one combined finding set:
 

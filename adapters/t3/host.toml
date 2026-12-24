@@ -17,3 +17,8 @@ worker_id = "<threadId>"
 claude = "claudeAgent"
 codex = "codex"
 antigravity = "antigravity"
+
+[install]  # `npx ratified` prints the steps after an install, and `ratified doctor` runs the check
+check = "command -v t3"
+about = "add each checkout as a T3 project."
+steps = ["t3 project add <checkout>"]

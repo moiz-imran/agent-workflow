@@ -4,7 +4,7 @@ Read this file on ticket work (`ticket-workflow.md`) and when a review skill (`r
 
 The orchestrator is the thread you talk to. Delegate substantial investigation, reproduction, tests, verification, independent review and localized mechanical, standards or simplicity repairs to workers, grouped into coarse handoffs. On a ticket the playbook's roles apply.
 
-**Roles:** `~/agent-workflow/bin/roles.toml` (plus optional `roles.local.toml`) is the single source of truth for which agent, model and effort takes each role (`orchestrator`, `planner`, `builder`, `reviewer`). This file names roles only. Any agent that `roles.toml` names can take any role.
+**Roles:** `~/.ratified/bin/roles.toml` (plus optional `roles.local.toml`) is the single source of truth for which agent, model and effort takes each role (`orchestrator`, `planner`, `builder`, `reviewer`). This file names roles only. Any agent that `roles.toml` names can take any role.
 
 **Host route:** the workflow needs three things from your host. It must start a worker on a named agent, model and effort with a self-contained brief. It must send that worker follow-ups. It must tell you when the worker finishes. [`docs/hosts.md`](docs/hosts.md) gives the route for plain Claude Code, T3 Code and Orca.
 

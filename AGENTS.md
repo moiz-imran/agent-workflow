@@ -4,7 +4,7 @@ This file is for agents that change this repository. It is not part of the workf
 
 ## What this is
 
-A published playbook for ticket work across Claude and Codex: an orchestrator, Claude builders, fresh Codex reviewers, and scripts that act as gates. Other people copy it. It holds Markdown docs, agent skills, templates, standard-library Python scripts, an evaluation harness and two static web pages.
+A published playbook for ticket work across Claude and Codex: an orchestrator, Claude builders, fresh Codex reviewers, and scripts that act as gates. Other people copy it. It holds Markdown docs, agent skills, templates, standard-library Python scripts, an npm installer, an evaluation harness and two static web pages.
 
 ## Layout
 
@@ -19,6 +19,7 @@ A published playbook for ticket work across Claude and Codex: an orchestrator, C
 | `clients/example/review.md` | Example client add-on. Real client folders are git-ignored. |
 | `bin/` | The scripts (`review-gate.py`, `checks.py`, `round.py`, `ticket.py`, `outcomes.py`, `fieldrefs.py`, `raises.py`, `corpus-diff.py`) and their config (`gates.toml`, `checks.toml`). |
 | `bin/test_tools.py`, `bin/test_fieldrefs.py` | Self-check scripts for `bin/`. |
+| `cli/` | The `ratified` npm command (`index.mjs`: `init`, `update`, `doctor`) and its tests (`test.mjs`). `package.json` `files` lists what the package ships. |
 | `docs/` | `scratch-files.md` (scratch file formats) and `hosts.md` (Claude Code, T3 Code, Orca). |
 | `adapters/` | One folder per host. `pipeline.py` reads each one's `host.toml`. `orca/` also holds the Orca plugins and scripts. |
 | `examples/document-followers/` | One ticket worked end to end, from the first version. |
@@ -29,7 +30,7 @@ A published playbook for ticket work across Claude and Codex: an orchestrator, C
 
 ## Commands
 
-There is no install or build step. The Python code uses only the standard library and needs Python 3.11 or newer (`tomllib`). Run every command from the repository root.
+There is no install or build step. The Python code uses only the standard library and needs Python 3.11 or newer (`tomllib`). The installer in `cli/` uses only Node's built-in modules and needs Node 20 or newer. Run every command from the repository root.
 
 | Purpose | Command |
 |---|---|
@@ -40,6 +41,7 @@ There is no install or build step. The Python code uses only the standard librar
 | Self-check `probe.py` | `python3 -I bin/probe.py test` (prints `probe.py: ok`) |
 | Self-check the Orca `due.py` adapter | `python3 -I adapters/orca/due.py test` (prints `ok`) |
 | Lint (ruff 0.17.6, rules in `ruff.toml`) | `ruff check .` (prints `All checks passed!`) |
+| Installer tests (packs the package, runs it in temporary home folders) | `npm test` (ends with `fail 0`) |
 | Eval harness tests (offline, fake agents, about 90 s) | `python3 -B -m unittest discover -s eval/tests` |
 | Eval preflight (offline) | `python3 -B eval/run.py preflight` |
 
@@ -50,7 +52,7 @@ Install the linter with `pip install ruff==0.17.6`. The version must match `requ
 ## Conventions
 
 - Python scripts are single files in `bin/` with a `#!/usr/bin/env python3` line and a module docstring that shows usage. They take subcommands through `argparse` or `sys.argv`.
-- Standard library only. Do not add third-party dependencies or a requirements file.
+- Standard library only, in Python and in Node. Do not add third-party dependencies or a requirements file.
 - Scripts are run as `python3 -I <script>`. Eval scripts are run as `python3 -B`.
 - Tests for `bin/` are plain scripts with `assert` that print `ok`. `review-gate.py` keeps its own checks under its `test` subcommand. Eval tests use `unittest` in `eval/tests/`.
 - A comment that starts with `shortcut:` records a known limit of a shortcut.
@@ -64,7 +66,9 @@ Install the linter with `pip install ruff==0.17.6`. The version must match `requ
 - Do not change the `?v=` cache-busting numbers in `deck/index.html` unless you change `deck/app.js` or `deck/style.css`.
 - Keep private data out. Never commit ticket folders, evidence archives, `outcomes.csv`, real client names or anything the `.gitignore` excludes.
 - Keep `bin/gates.toml` and `bin/checks.toml` as generic examples (`your-org`, `billing-service`). Do not put real repos or origins in them.
-- Some scripts read or write `~/agent-workflow` (`review-gate.py` `ROOT`, `outcomes.py` `COMBINED`). That path may point to a different checkout. Do not run `review-gate.py archive` or `outcomes.py` against it unless the owner asks.
+- Some scripts read or write `~/.ratified` (`review-gate.py` `ROOT`, `outcomes.py` `COMBINED`). That path may point to a different checkout. Do not run `review-gate.py archive` or `outcomes.py` against it unless the owner asks.
+- Never run `cli/index.mjs init` or `update` against your real home folder to test it. Set `HOME` to a temporary folder, as `cli/test.mjs` does.
+- release-please owns the version in `package.json`, `.release-please-manifest.json` and `CHANGELOG.md`. Do not change them by hand.
 - The owner commits, pushes and publishes. Do not push, open PRs or change GitHub Pages unless asked.
 
 ## Verify a change
@@ -76,8 +80,9 @@ Run these from the repository root. Each must succeed:
 3. `python3 -I bin/review-gate.py test` prints `ok`.
 4. `ruff check .` passes.
 5. If you changed `eval/`: `python3 -B -m unittest discover -s eval/tests` ends with `OK`, and `python3 -B eval/run.py preflight` exits 0.
-6. If you changed a doc: check that every path and command it names exists in this checkout.
-7. `git status --short` shows only the files you meant to change.
+6. If you changed `cli/`, `package.json` or a file the package ships: `npm test` passes.
+7. If you changed a doc: check that every path and command it names exists in this checkout.
+8. `git status --short` shows only the files you meant to change.
 
 ## More docs
 

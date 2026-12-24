@@ -19,8 +19,8 @@ No arguments: the hook. It blocks
     `Gate skip: <user's reason>` line overrides.
 receipt --ticket T [--scope ticket|slice|integration]: record the current working tree as CLEAN.
          Slice receipts authorize local slice advancement only, never git push or PR creation.
-archive: copy ticket scratch folders to ~/agent-workflow/clients/<origin owner>/tickets/ and
-         rebuild each client's outcomes.csv and the combined ~/agent-workflow/outcomes.csv.
+archive: copy ticket scratch folders to ~/.ratified/clients/<origin owner>/tickets/ and
+         rebuild each client's outcomes.csv and the combined ~/.ratified/outcomes.csv.
 guide --ticket T: render /tmp/T/review-guide.json + the diff into review.html and pr.md.
 test: run the parser self-check.
 
@@ -44,7 +44,7 @@ from fnmatch import fnmatch
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-ROOT = Path.home() / "agent-workflow"
+ROOT = Path.home() / ".ratified"
 SCRATCH = Path("/tmp").resolve()
 RECEIPTS = SCRATCH / "agent-review-receipts"
 sys.path.insert(0, str(HERE))
@@ -239,7 +239,7 @@ def pytest_problem(cwd, skip, targets, command):
             log.write(f"{time.strftime('%FT%TZ', time.gmtime())}\tpytest\t{origin}\t{skip}\t{command}\n")
         return None
     return ("Test gate: this runs the whole pytest suite, which eats RAM and time; CI runs it after the push. "
-            f"Run the tests that touch the change with `python3 -I ~/agent-workflow/bin/checks.py run --repo {top} "
+            f"Run the tests that touch the change with `python3 -I ~/.ratified/bin/checks.py run --repo {top} "
             "--ticket <ticket> --base <base>`, or name the test files or node ids. Only if the user explicitly asks "
             'for a full run, retry with PYTEST_GATE_SKIP="<their reason>" before the command.')
 
@@ -2139,7 +2139,9 @@ def selftest():
     for url in ("git@github.com:Org/Repo.git", "https://github.com/Org/Repo", "https://x@github.com/Org/Repo.git/",
                 "ssh://git@github.com/Org/Repo.git"):
         assert origin_key(url) == "github.com/org/repo" and owner(url) == "org", url
-    global CONFIG, SCRATCH, RECEIPTS
+    global CONFIG, SCRATCH, RECEIPTS, TICKET_DIR, REVIEW_SKILLS
+    CONFIG = tomllib.loads((HERE / "gates.toml").read_text())  # the user's gates.local.toml must not fail this test
+    TICKET_DIR, REVIEW_SKILLS = re.compile(CONFIG["ticket"]), CONFIG["review_skills"]
     CONFIG, saved = {"ignore_origins": ["github.com/me/*"], "ignore_paths": ["~/scratch/*"]}, CONFIG
     assert gated("/w", "git@github.com:Client/app.git")
     assert not gated("/w", "git@github.com:me/dotfiles.git")

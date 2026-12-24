@@ -296,29 +296,29 @@ class EvalTests(unittest.TestCase):
         harness.child_env(trial, options())
         home = trial / 'home'
         harness.install('HEAD', home, trial, case, argparse.Namespace(**{**vars(options()), 'codex_model': 'm'}))
-        self.assertFalse((home / 'agent-workflow' / 'eval').exists())  # hidden tests stay out of reach
-        self.assertFalse((home / 'agent-workflow' / 'clients').exists())
+        self.assertFalse((home / '.ratified' / 'eval').exists())  # hidden tests stay out of reach
+        self.assertFalse((home / '.ratified' / 'clients').exists())
         for f in ('.claude/CLAUDE.md', '.claude/settings.json', '.codex/AGENTS.md', '.claude/skills/review-loop/SKILL.md'):
             self.assertTrue((home / f).exists(), f)
-        sys.path.insert(0, str(home / 'agent-workflow' / 'bin'))
+        sys.path.insert(0, str(home / '.ratified' / 'bin'))
         try:
             from checks import load_toml
         finally:
             sys.path.pop(0)
-        roles = load_toml(home / 'agent-workflow' / 'bin' / 'roles.toml')
+        roles = load_toml(home / '.ratified' / 'bin' / 'roles.toml')
         self.assertIn(str(trial / 'bin' / 'worker.py'), roles['host']['start'])
         self.assertEqual((roles['reviewer']['model'], roles['builder']['model']), ('m', 'fake'))
         home2 = self.root / 'home2'
         (home2 / '.claude').mkdir(parents=True)
         (home2 / '.codex').mkdir()
         harness.install('HEAD', home2, trial, case, argparse.Namespace(**{**vars(options()), 'planner': 'antigravity:neon'}))
-        local = load_toml(home2 / 'agent-workflow' / 'bin' / 'roles.local.toml')
+        local = load_toml(home2 / '.ratified' / 'bin' / 'roles.local.toml')
         for r in ('planner', 'investigator'):
             self.assertEqual((local[r]['agent'], local[r]['model'], local[r]['effort']), ('antigravity', 'neon', ''))
         self.assertNotIn('agent', local['reviewer'])
-        checks = load_toml(home / 'agent-workflow' / 'bin' / 'checks.toml')
+        checks = load_toml(home / '.ratified' / 'bin' / 'checks.toml')
         self.assertEqual(checks[case['id']], case['checks'])
-        ticket = load_toml(home / 'agent-workflow' / 'bin' / 'gates.toml')['ticket']  # archive() leaves real tickets alone
+        ticket = load_toml(home / '.ratified' / 'bin' / 'gates.toml')['ticket']  # archive() leaves real tickets alone
         self.assertTrue(re.match(ticket, 'EVAL-12') and not re.match(ticket, 'PROJ-123'), ticket)
 
     def test_arm_prompts(self):
@@ -411,7 +411,7 @@ class EvalTests(unittest.TestCase):
         scratch = next(output.parent.glob('*-workflow@.-1/logs/scratch-final'))
         self.assertFalse(json.loads((scratch / 'pipeline.json').read_text())['small'])
         self.assertTrue((scratch / 'spec.md').exists() and not (scratch / 'design.md').exists())
-        roles = (next(output.parent.glob('*-workflow@.-1')) / 'home' / 'agent-workflow' / 'bin' / 'roles.local.toml')
+        roles = (next(output.parent.glob('*-workflow@.-1')) / 'home' / '.ratified' / 'bin' / 'roles.local.toml')
         if roles.exists():  # without --keep the home is gone
             self.assertIn('agent = "antigravity"', roles.read_text())
         bad = subprocess.run([sys.executable, '-B', str(EVAL / 'run.py'), 'run', '--full', '--checkpoint',

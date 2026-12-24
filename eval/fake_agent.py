@@ -48,7 +48,7 @@ def result(message, cost=0):
 
 
 def bin_path(name):
-    return Path.home() / "agent-workflow" / "bin" / name
+    return Path.home() / ".ratified" / "bin" / name
 
 
 def apply_solution(case, cwd):

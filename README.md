@@ -45,6 +45,7 @@ Use it when the work is big enough to justify the handoffs: real decisions, seve
 | [`bin/roles.toml`](bin/roles.toml) | Which agent, model and effort takes each role. |
 | [`bin/`](bin/) | The scripts, below. Python 3.11+, standard library only. |
 | [`templates/`](templates/) | `map.md`, `decisions.md`, review ledger, review guide and the hook snippets. |
+| [`cli/`](cli/index.mjs) | The `ratified` npm command that installs and updates all of this. |
 | [`docs/scratch-files.md`](docs/scratch-files.md) | Each scratch file, who writes it and what it holds. |
 | [`delegation.md`](delegation.md) | The delegation rules: what each role owns, how to brief a worker, and how review rounds start. |
 | [`docs/hosts.md`](docs/hosts.md) | Running it in plain Claude Code, with T3 Code and Orca as examples of adapting it to an orchestrator app. |
@@ -75,22 +76,49 @@ Use it when the work is big enough to justify the handoffs: real decisions, seve
 
 You need the agents your `roles.toml` names, Git, and Python 3.11 or newer. My defaults use [Claude Code](https://code.claude.com/docs/en/setup) and the [Codex CLI](https://github.com/openai/codex), signed in. macOS and Linux are tested; on Windows, use WSL.
 
+```sh
+npx ratified init --dry-run   # prints every change and writes nothing
+npx ratified init             # add --host t3 if you use T3 Code instead of Orca
+npx ratified doctor           # checks the install
+```
+
+`init` needs Node 20 or newer. It does these steps for Claude Code, Codex and Antigravity, when it finds them:
+
+- It copies the playbook, scripts, skills and standards to `~/.ratified`.
+- It copies the skills to each agent's skills folder.
+- It adds the instructions as a marked block in each agent's instructions file, and leaves the rest of the file alone.
+- It adds the gate hook to each agent's hooks file, and saves a copy of the file first.
+
+Then finish by hand:
+
+1. **Trust the hook in Codex.** Codex skips a new hook until you open `/hooks` and trust it.
+2. **Choose the gated repos.** Every repo with an origin is gated from now on. See step 6 below.
+3. **Describe your repos and roles**, as steps 2, 7, 8 and 9 below say. Put your changes in `bin/*.local.toml` files, which an update never touches.
+
+To move to a newer version, run `npx ratified@latest update`. It keeps any file you edited and tells you about it. `--force` replaces those files after it saves a copy of each.
+
+If you set this workflow up by hand in `~/agent-workflow` before, move that folder to `~/.ratified`. Then change the old path in your hooks and instructions files. `init` reports the files that still name it.
+
+### Set it up by hand
+
+Use this route to work from a Git checkout. `ratified` refuses to write into one.
+
 1. **Get this repo** where the scripts and skills expect it:
    ```sh
-   git clone https://github.com/moiz-imran/agent-workflow ~/agent-workflow
+   git clone https://github.com/moiz-imran/agent-workflow ~/.ratified
    ```
-2. **Choose who takes each role** in [`bin/roles.toml`](bin/roles.toml): an agent, a model and an effort per role.
+2. **Choose who takes each role.** [`bin/roles.toml`](bin/roles.toml) has the defaults: an agent, a model and an effort per role. Put your own in `bin/roles.local.toml`.
 3. **Add the instructions.** Merge [`templates/CLAUDE.md`](templates/CLAUDE.md) into the instructions file of the agent you talk to (`~/.claude/CLAUDE.md` for Claude Code). Merge [`templates/AGENTS.md`](templates/AGENTS.md) into the file of each agent that investigates or reviews (`~/.codex/AGENTS.md` for Codex). Then edit them.
-4. **Install the skills** for each agent you use (the Claude and Codex folders here):
+4. **Install the skills** for each agent you use. Claude Code reads `~/.claude/skills`, and Codex reads `~/.agents/skills`:
    ```sh
-   for d in ~/.claude/skills ~/.codex/skills; do mkdir -p $d && cp -R ~/agent-workflow/skills/* $d/; done
+   for d in ~/.claude/skills ~/.agents/skills; do mkdir -p $d && cp -R ~/.ratified/skills/* $d/; done
    ```
 5. **Add the hooks.** Merge the `hooks` block from [`templates/settings.json`](templates/settings.json) into `~/.claude/settings.json` and [`templates/codex-hooks.json`](templates/codex-hooks.json) into `~/.codex/hooks.json`. For Antigravity, merge [`templates/agy-hooks.json`](templates/agy-hooks.json) into `~/.gemini/config/hooks.json`. Don't replace your files. Another agent needs `review-gate.py` as its own pre-tool hook, or its pushes aren't gated. Then check the gate:
    ```sh
-   python3 -I ~/agent-workflow/bin/review-gate.py test
+   python3 -I ~/.ratified/bin/review-gate.py test
    ```
-6. **Choose the gated repos** in [`bin/gates.toml`](bin/gates.toml). Every repo with an origin is gated by default. Add personal repos to `ignore_origins` or `ignore_paths`, or set `gate_origins` to gate only your organisations (`github.com/your-org/*`).
-7. **Describe each repo's checks** in [`bin/checks.toml`](bin/checks.toml): lint, type check and a unit-test command that takes `{tests}` or `{changed}`.
+6. **Choose the gated repos** in `bin/gates.local.toml`, which extends [`bin/gates.toml`](bin/gates.toml). Every repo with an origin is gated by default. Add personal repos to `ignore_origins` or `ignore_paths`, or set `gate_origins` to gate only your organisations (`github.com/your-org/*`).
+7. **Describe each repo's checks** in `bin/checks.local.toml`, in the format of [`bin/checks.toml`](bin/checks.toml): lint, type check and a unit-test command that takes `{tests}` or `{changed}`.
 8. **Pick a route for child agents** from [`docs/hosts.md`](docs/hosts.md): the Codex plugin or `codex exec` in plain Claude Code, or your orchestrator app's own delegation.
 9. **Optional, per client:** copy [`clients/example/review.md`](clients/example/review.md) to `clients/<origin owner>/review.md`. Without one, reviews use the generic rubric and the baselines in `standards/`.
 
@@ -132,6 +160,7 @@ ruff check .
 python3 -I bin/test_tools.py
 python3 -I bin/review-gate.py test
 python3 -B -m unittest discover -s eval/tests
+npm test
 ```
 
 [CONTRIBUTING.md](CONTRIBUTING.md) lists every check that CI runs. Agents that change this repo should read [`AGENTS.md`](AGENTS.md). It is not one of the templates you install.
