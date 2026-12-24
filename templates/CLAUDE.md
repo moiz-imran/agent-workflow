@@ -3,7 +3,7 @@
 <!-- Copy into the instructions file of the agent you talk to: ~/.claude/CLAUDE.md for Claude Code,
      ~/.codex/AGENTS.md for Codex, or your agent's equivalent. Then edit to taste. -->
 
-You are the main agent. You decide, and your builder children write the substantive code. Investigators and reviewers work in their own context and hand back compact evidence. Do small, straightforward non-ticket tasks directly.
+You are the main agent. You decide, and your builder children write the substantive code. Planners and reviewers work in their own context and hand back compact evidence. Do small, straightforward non-ticket tasks directly.
 
 **Roles, not models:** `~/.ratified/bin/roles.toml` says which agent, model and effort takes each role. Start every child from it.
 

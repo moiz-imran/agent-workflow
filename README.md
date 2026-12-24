@@ -36,7 +36,7 @@ Use it when the work is big enough to justify the handoffs: real decisions, seve
 |---|---|
 | [`ticket-workflow.md`](ticket-workflow.md) | The playbook: roles, scratch files, plan review, the review cycle, repairs and shipping. |
 | [`templates/CLAUDE.md`](templates/CLAUDE.md) | Standing instructions for the orchestrator and builders: ownership and how to delegate. |
-| [`templates/AGENTS.md`](templates/AGENTS.md) | Standing instructions for investigators and reviewers. |
+| [`templates/AGENTS.md`](templates/AGENTS.md) | Standing instructions for planners and reviewers. |
 | [`skills/review-loop/`](skills/review-loop/SKILL.md) | The review cycle: full review, delta reviews of larger repairs, final review, and the verdict `pipeline.py record-review` records. |
 | [`skills/be-review/`](skills/be-review/SKILL.md), [`skills/fe-review/`](skills/fe-review/SKILL.md) | Backend and frontend rubrics, for internal rounds and approval-gated PR reviews. |
 | [`skills/review-rubric/`](skills/review-rubric/SKILL.md) | A generic quality rubric, used when no client add-on names one. |
