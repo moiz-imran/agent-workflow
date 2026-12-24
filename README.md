@@ -51,7 +51,7 @@ Use it when the work is big enough to justify the handoffs: real decisions, seve
 | [`docs/hosts.md`](docs/hosts.md) | Running it in plain Claude Code, with T3 Code and Orca as examples of adapting it to an orchestrator app. |
 | [`adapters/orca/`](adapters/orca/README.md) | The Orca manifest and prechecks for the automations. The [Orca plugins](https://github.com/moiz-imran/ratified-orca-plugins) have their own repo: a guard that enforces `roles.toml`, a Diff Tour editor for your read and a ticket board. |
 | [`adapters/t3/`](adapters/t3/README.md) | The T3 Code manifest: the `t3 thread` lines `pipeline.py` prints for T3. |
-| [`examples/document-followers/`](examples/document-followers/) | A ticket worked end to end: moving a document shouldn't lose its followers. From the first, two-agent version. |
+| [`examples/document-followers/`](examples/document-followers/) | One small ticket worked end to end, with the file each step writes: moving a document shouldn't lose its followers. |
 | [`eval/`](eval/README.md) | The evaluation harness: the workflow against one agent with a self-review, and one workflow version against another. |
 | [`stack/`](https://moiz-imran.github.io/ratified/stack/) | The diagram above as a page. |
 | [`deck/`](https://moiz-imran.github.io/ratified/deck/) | Slides from my talk *Building Agent Workflows for Better Code*, which presents this workflow. |

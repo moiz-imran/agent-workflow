@@ -17,7 +17,7 @@ Each ticket gets one folder outside every repo: `/tmp/<ticket>/`. Every agent on
 | `<repo>-round-<n>.diff` | `round.py save` / builder | The repair since the last reviewed snapshot: all a delta review reads besides the findings and the callers it touches. | — |
 | `<repo>-integrity.md` | `round.py save` | Leads for the reviewer when the baseline diff adds test skips or lint and type suppressions, removes tests or changes check config. Not findings. | — |
 | `briefs/` | `pipeline.py next` | The brief for each phase it starts, for example `review-<repo>-r3.md`. Add ticket-specific context below its header. | — |
-| `<repo>-review-ledger.md` | `pipeline.py record-review` | One section per round: snapshot, scope, coverage, findings `F1`, `F2`… with outcomes, repairs and the checks receipt. | [review-ledger.md](../templates/review-ledger.md) |
+| `<repo>-review-ledger.md` | `pipeline.py record-review` | One section per round: full or delta, snapshot, status, summary, findings `F1`, `F2`…, the orchestrator's `triage:` lines and the findings the round closed. | [review-ledger.md](../templates/review-ledger.md) |
 | `outcomes.csv` | `pipeline.py record-review`, then orchestrator | One row per round, no header, written with `outcomes.py add`. The orchestrator adds a `human` row after PR review. | below |
 | `human-changes.csv` | `outcomes.py add --round human` | One row per change a human reviewer requested, no header: `date,ticket,repo,category,change`. | — |
 | `real-run.md` | Builder | The one real run before the final review (dev deploy, job run or smoke call): link and result. | — |

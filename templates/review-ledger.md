@@ -1,16 +1,13 @@
-# Review ledger: <repo> (<ticket>)
+## Round 1, <date time>: full
+Snapshot: <tree>
+Status: FINDINGS
+Summary: <the reviewer's summary>
+- **F1 Blocking** (src/documents/copy.ts:42) Copying a document copies its followers.
+- **F2 Minor** (<path:line>) <what is wrong>
+- triage: F2 downgrade (should-fix -> minor): <reason> (<path:line>)
 
-## Round 1, <date time>: full | delta
-
-- Checkout: `<absolute path>`. Base `<sha>`, HEAD `<sha>`, snapshot tree `<sha>`.
-- Scope: <paths>. Excluded: <paths and why>.
-- Reviewed against: spec <revision>, decisions D1–D3, standards <path@revision>.
-- Baseline: `<repo>-baseline.diff` (sha256 `<hash>`); untracked in scope: <files and hashes>.
-- Reviewer coverage: <all N files | missing: …>.
-
-| Id | Severity | Where | Finding | Disposition | Repair | Verified by |
-|---|---|---|---|---|---|---|
-| F1 | Should-fix | `src/copy.ts:88` | Copying a document also copies its followers. | Accepted | Skip followers on copy. | `npm test -- copy` passes |
-
-- Checks: `<command>`: pass / fail (output excerpt).
-- Status: <CLEAN | FINDINGS | NEEDS_DECISION | DELTA_PASS | INCOMPLETE>.
+## Round 2, <date time>: full | delta
+Snapshot: <tree>
+Status: <CLEAN | FINDINGS | NEEDS_DECISION | DELTA_PASS | INCOMPLETE>
+Summary: <the reviewer's summary>
+Closed: F1

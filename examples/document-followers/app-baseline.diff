@@ -1,0 +1,113 @@
+diff --git a/src/documents/copy.ts b/src/documents/copy.ts
+index c4c2a48..cffd2b8 100644
+--- a/src/documents/copy.ts
++++ b/src/documents/copy.ts
+@@ -25,7 +25,7 @@ function copyTitle(title: string, taken: Set<string>): string {
+  * Copies a document into the same folder, or into another one.
+  *
+  * The copy gets a new id and a title that is free in the target folder.
+- * The original document does not change.
++ * The copy starts with no followers. The original document does not change.
+  */
+ export function copyDocument(
+   store: Store,
+@@ -37,12 +37,13 @@ export function copyDocument(
+   const target = folderId ?? original.folderId;
+   const title = copyTitle(original.title, titlesIn(store, target));
+ 
+-  // The text, the format and the other fields come from the original.
++  // The text and the format come from the original. The followers do not.
+   const copy: Document = {
+     ...original,
+     id: copyId,
+     folderId: target,
+     title,
++    followers: [],
+   };
+   store.save(copy);
+   return copy;
+diff --git a/src/documents/edit.ts b/src/documents/edit.ts
+index e129ce7..604c507 100644
+--- a/src/documents/edit.ts
++++ b/src/documents/edit.ts
+@@ -2,10 +2,11 @@ import type { Notification, Store } from './store.ts';
+ 
+ export type Edit = { text?: string; format?: string };
+ 
+-/** Saves an edit and notifies the followers. */
++/** Saves an edit. Followers are notified only when the text changes. */
+ export function editDocument(store: Store, id: string, edit: Edit): void {
+   const doc = store.get(id);
+   const next = { ...doc, ...edit };
+-  const notifications: Notification[] = doc.followers.map((to) => ({ to, documentId: id }));
++  const notifications: Notification[] =
++    next.text === doc.text ? [] : doc.followers.map((to) => ({ to, documentId: id }));
+   store.save(next, notifications);
+ }
+diff --git a/src/documents/move.ts b/src/documents/move.ts
+index c579d6e..156be23 100644
+--- a/src/documents/move.ts
++++ b/src/documents/move.ts
+@@ -1,7 +1,6 @@
+-import { newDocument, type Store } from './store.ts';
++import type { Store } from './store.ts';
+ 
+-/** Puts a document in another folder. */
++/** Puts a document in another folder. It keeps its followers, and they are not notified. */
+ export function moveDocument(store: Store, id: string, folderId: string): void {
+-  const { title, text, format } = store.get(id);
+-  store.save(newDocument({ id, folderId, title, text, format }));
++  store.save({ ...store.get(id), folderId });
+ }
+diff --git a/test/documents.test.ts b/test/documents.test.ts
+index 45f7cf8..e574fc4 100644
+--- a/test/documents.test.ts
++++ b/test/documents.test.ts
+@@ -19,10 +19,33 @@ test('a text edit notifies each follower once', () => {
+   assert.deepEqual(store.outbox, [{ to: 'ana', documentId: 'd1' }, { to: 'ben', documentId: 'd1' }]);
+ });
+ 
+-test('a move changes the folder', () => {
+-  const store = storeWith();
++test('the same text edit sent twice notifies once', () => {
++  const store = storeWith('ana');
++  editDocument(store, 'd1', { text: 'Hello again' });
++  editDocument(store, 'd1', { text: 'Hello again' });
++  assert.equal(store.outbox.length, 1);
++});
++
++test('a formatting-only edit notifies nobody', () => {
++  const store = storeWith('ana');
++  editDocument(store, 'd1', { format: 'bold' });
++  assert.equal(store.get('d1').format, 'bold');
++  assert.deepEqual(store.outbox, []);
++});
++
++test('a move keeps the followers and notifies nobody', () => {
++  const store = storeWith('ana', 'ben');
+   moveDocument(store, 'd1', 'f2');
+   assert.equal(store.get('d1').folderId, 'f2');
++  assert.deepEqual(store.get('d1').followers, ['ana', 'ben']);
++  assert.deepEqual(store.outbox, []);
++});
++
++test('an unknown document throws and saves nothing', () => {
++  const store = storeWith('ana');
++  assert.throws(() => editDocument(store, 'nope', { text: 'x' }), /No document nope/);
++  assert.throws(() => moveDocument(store, 'nope', 'f2'), /No document nope/);
++  assert.equal(store.documents.size, 1);
+ });
+ 
+ test('a copy gets a free title', () => {
+@@ -30,3 +53,11 @@ test('a copy gets a free title', () => {
+   assert.equal(copyDocument(store, 'd1', 'd2').title, 'Plan (copy)');
+   assert.equal(copyDocument(store, 'd1', 'd3').title, 'Plan (copy 2)');
+ });
++
++test('a copy starts with no followers and the original keeps its own', () => {
++  const store = storeWith('ana');
++  copyDocument(store, 'd1', 'd2');
++  assert.deepEqual(store.get('d2').followers, []);
++  assert.deepEqual(store.get('d1').followers, ['ana']);
++  assert.deepEqual(store.outbox, []);
++});
