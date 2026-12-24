@@ -55,7 +55,7 @@ test('the tarball holds no private, ignored or test files', () => {
   const ignored = spawnSync('git', ['check-ignore', '--no-index', ...files], { cwd: REPO, encoding: 'utf8' });
   assert.equal(ignored.status, 1, `ignored files in the tarball: ${ignored.stdout}${ignored.stderr}`);
   assert.deepEqual(files.filter((f) => /local\.toml|test_|^(eval|deck|stack|examples)\//.test(f)), []);
-  for (const f of ['adapters/orca/host.toml', 'adapters/t3/host.toml', 'bin/review-gate.py']) assert.ok(files.includes(f), f);
+  for (const f of ['adapters/orca/host.toml', 'adapters/t3/host.toml', 'bin/review-gate.py', 'cli/demo.mjs']) assert.ok(files.includes(f), f);
 });
 
 test('--dry-run writes nothing', () => {
@@ -334,5 +334,51 @@ test('--host selects T3 once, and bad arguments fail', () => {
   assert.match(home().cli('init --host nope').out, /Hosts: orca, t3/);
   assert.equal(h.cli('update --host t3').status, 2);
   assert.equal(h.cli('init --nope').status, 1);
+  assert.equal(h.cli('init --fast').status, 2);
   assert.match(home().cli('update').out, /ratified init/);
+});
+
+/** Run the packed demo; returns its output and the trees and ticket folder it named. */
+function runDemo(h, args = '') {
+  const p = spawnSync(process.execPath, [join(PKG, 'cli/index.mjs'), 'demo', ...args.split(' ').filter(Boolean)],
+    { env: { ...h.env, REVIEW_GATE_SKIP: 'a skip set in my shell' }, encoding: 'utf8' });
+  const out = p.stdout + p.stderr;
+  return { status: p.status, out, ticket: out.match(/Ticket (DEMO-\d+)/)?.[1], trees: [...new Set(out.match(/\b[0-9a-f]{12}\b/g))] };
+}
+
+test('demo blocks the unreviewed push, allows the CLEAN one, blocks a later edit, and leaves nothing behind', () => {
+  const h = home();
+  const before = h.tree();
+  const { status, out, ticket, trees } = runDemo(h);
+  assert.equal(status, 0, out);
+  const order = ['gate +BLOCKED', 'reviewer +FINDINGS +F1 Blocking', 'reviewer +CLEAN', 'receipt +CLEAN receipt',
+    'gate +ALLOWED', 'pushed', 'gate +BLOCKED'];
+  let at = 0;
+  for (const line of order) {
+    const m = new RegExp(line).exec(out.slice(at));
+    assert.ok(m, `missing "${line}" after offset ${at}:\n${out}`);
+    at += m.index + m[0].length;
+  }
+  assert.doesNotMatch(out, /\x1b\[/); // no colors when the output is not a terminal
+  assert.deepEqual(h.tree(), before); // the user's HOME is untouched
+  assert.ok(ticket && !existsSync(join('/tmp', ticket)), ticket);
+  assert.equal(trees.length, 3, out);
+  const receipts = existsSync('/tmp/agent-review-receipts') ? readdirSync('/tmp/agent-review-receipts') : [];
+  for (const tree of trees) assert.ok(!receipts.some((f) => f.startsWith(tree)), `receipt left for ${tree}`);
+});
+
+test('demo --keep leaves the repo and ticket folder to look at', () => {
+  const { status, out, ticket } = runDemo(home(), '--keep');
+  assert.equal(status, 0, out);
+  const [, work, folder] = out.match(/Kept (\S+) and (\S+)/);
+  try {
+    assert.equal(folder, join('/tmp', ticket));
+    assert.ok(existsSync(join(folder, 'invoice-api-review-ledger.md')));
+    const log = spawnSync('git', ['-C', join(work, 'origin', 'invoice-api.git'), 'log', '--format=%s', 'main'], { encoding: 'utf8' });
+    assert.match(log.stdout, /^fix: a discount never makes the total negative$/m); // the reviewed commit reached origin
+    assert.doesNotMatch(log.stdout, /refactor: simplify total/); // the late edit did not
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+    rmSync(folder, { recursive: true, force: true });
+  }
 });

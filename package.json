@@ -11,6 +11,7 @@
   },
   "files": [
     "cli/index.mjs",
+    "cli/demo.mjs",
     "bin/*.py",
     "bin/*.toml",
     "!bin/*.local.toml",
