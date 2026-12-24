@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * ratified: install the agent-workflow playbook, skills, instructions and hooks for this user.
+ * ratified: install the workflow playbook, skills, instructions and hooks for this user.
  *
  *   npx ratified init [--host orca|t3] [--dry-run] [--force]
  *   npx ratified@latest update [--dry-run] [--force]

@@ -1,4 +1,4 @@
-# AGENTS.md: working on the agent-workflow repo itself
+# AGENTS.md: working on the ratified repo itself
 
 This file is for agents that change this repository. It is not part of the workflow that users install. The installable instruction files are `templates/AGENTS.md` and `templates/CLAUDE.md`.
 

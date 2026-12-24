@@ -6,7 +6,7 @@ Only the `main` branch is supported. There are no releases.
 
 ## Report a vulnerability
 
-Report it privately through GitHub: open the Security tab and choose "Report a vulnerability", or go to <https://github.com/moiz-imran/agent-workflow/security/advisories/new>.
+Report it privately through GitHub: open the Security tab and choose "Report a vulnerability", or go to <https://github.com/moiz-imran/ratified/security/advisories/new>.
 
 Do not open a public issue for a security problem.
 
