@@ -1,6 +1,6 @@
 {
   "name": "ratified",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Ticket workflow for Claude Code and Codex: builders write, fresh reviewers check, and gates block a push until the review is clean",
   "type": "module",
   "bin": {
