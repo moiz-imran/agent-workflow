@@ -21,7 +21,7 @@ A published playbook for ticket work across Claude and Codex: an orchestrator, C
 | `bin/test_tools.py`, `bin/test_fieldrefs.py` | Self-check scripts for `bin/`. |
 | `cli/` | The `ratified` npm command (`index.mjs`: `init`, `update`, `doctor`) and its tests (`test.mjs`). `package.json` `files` lists what the package ships. |
 | `docs/` | `scratch-files.md` (scratch file formats) and `hosts.md` (Claude Code, T3 Code, Orca). |
-| `adapters/` | One folder per host. `pipeline.py` reads each one's `host.toml`. `orca/` also holds the Orca plugins and scripts. |
+| `adapters/` | One folder per host. `pipeline.py` reads each one's `host.toml`. `orca/` also holds scripts for Orca hooks and automations. |
 | `examples/document-followers/` | One ticket worked end to end, from the first version. |
 | `eval/` | Evaluation harness (`run.py`, `worker.py`, `stats.py`, `fake_agent.py`), its tests in `eval/tests/`, and its cases in `eval/cases/`. |
 | `eval/cases/*/repo/`, `fake/`, `hidden/` | Fixture code for eval cases. It contains planted bugs on purpose. |

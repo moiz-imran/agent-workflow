@@ -49,7 +49,7 @@ Use it when the work is big enough to justify the handoffs: real decisions, seve
 | [`docs/scratch-files.md`](docs/scratch-files.md) | Each scratch file, who writes it and what it holds. |
 | [`delegation.md`](delegation.md) | The delegation rules: what each role owns, how to brief a worker, and how review rounds start. |
 | [`docs/hosts.md`](docs/hosts.md) | Running it in plain Claude Code, with T3 Code and Orca as examples of adapting it to an orchestrator app. |
-| [`adapters/orca/`](adapters/orca/README.md) | Orca plugins: a guard that enforces `roles.toml`, a Diff Tour editor for your read, a ticket board, and prechecks for the automations. |
+| [`adapters/orca/`](adapters/orca/README.md) | The Orca manifest and prechecks for the automations. The [Orca plugins](https://github.com/moiz-imran/ratified-orca-plugins) have their own repo: a guard that enforces `roles.toml`, a Diff Tour editor for your read and a ticket board. |
 | [`adapters/t3/`](adapters/t3/README.md) | The T3 Code manifest: the `t3 thread` lines `pipeline.py` prints for T3. |
 | [`examples/document-followers/`](examples/document-followers/) | A ticket worked end to end: moving a document shouldn't lose its followers. From the first, two-agent version. |
 | [`eval/`](eval/README.md) | The evaluation harness: the workflow against one agent with a self-review, and one workflow version against another. |

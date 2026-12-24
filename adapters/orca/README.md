@@ -1,49 +1,25 @@
 # Orca adapters
 
-Three Orca plugins and helper scripts for Orca hooks and automations.
+The Orca manifest and helper scripts for Orca hooks and automations.
 They show one way to adapt the workflow to an orchestrator app. [`docs/hosts.md`](../../docs/hosts.md) describes the Orca route itself.
 
 | Path | What it is |
 |---|---|
-| [`difftour/`](difftour/README.md) | A custom editor for the review guide that `review-gate.py guide` writes. It shows one stop per file, and saves line comments and a verdict back to the file. |
-| [`workflow-guard/`](workflow-guard/) | Hooks every agent launch and enforces [`bin/roles.toml`](../../bin/roles.toml) (plus optional `roles.local.toml`). It refuses a model or effort no role allows, and the Codex Fast tier. It adds a missing model or effort, and adds `--settings bin/worker-settings.json` to Claude launches when that file exists. It runs `antigravity` launches as `agy`. It logs agent status changes. |
-| [`ticket-board/`](ticket-board/) | Visual sidebar panel and full-width Ticket View custom editor (`.ticket.json`). Shows live SVG role-to-artifact flow, open `Ask` questions, decisions, round-by-round findings, slice progress, and live Orca worker status from `pipeline.py status` and `/tmp/<ticket>/`. |
+| [`host.toml`](host.toml) | The command lines `pipeline.py` prints for Orca, and the install steps `npx ratified` prints. |
 | [`due.py`](due.py) | Prechecks for the automations below. It exits 0 when there is work and 1 when there is none. |
 | [`pr-review-tab.py`](pr-review-tab.py) | `UserPromptSubmit` hook that renames standalone PR review chats in Orca to `PR Review #<n>`. |
 | [`worker-settings.py`](worker-settings.py) | Generates gitignored `bin/worker-settings.json` to keep unused skills off for worker launches. |
 
-## Install a plugin
+## Plugins
 
-Each plugin is a folder with an `orca-plugin.json`. From that folder:
+Three Orca plugins live in their own repo, [`ratified-orca-plugins`](https://github.com/moiz-imran/ratified-orca-plugins): Workflow Guard, Ticket Board and Diff Tour.
+Its README has the install steps, the paths they assume and their environment variables.
 
-```sh
-orca plugin types .        # generates .orca/types, which stays out of git
-orca plugin test .         # runs the *.test.ts files
-orca plugin check .
-orca plugin install .
-```
+They read files this repo writes, so a change to one of these formats needs a matching plugin change:
 
-Orca asks you to approve the plugin's fingerprint on install.
-`orca plugin dev watch .` reloads a plugin while you edit it.
-
-## Paths the plugins assume
-
-The plugins expect this repo at `~/.ratified`.
-
-- Workflow Guard appends status changes to `~/.ratified/agent-status.ndjson`. Change `STATUS_LOG` in `src/worker.ts` to log elsewhere.
-- Workflow Guard reads `~/.ratified/bin/roles.toml` (and optional `roles.local.toml`) at each launch. Change the roles there, not in the plugin. It leaves alone an agent with no role. It can read and add effort only for `claude` and `codex`, so for another agent it checks the model only. Without the file it lets every launch through.
-- Ticket Board runs `pipeline.py status`, `git`, `gh` and `orca`. It reads these environment variables, with the defaults shown:
-
-| Variable | Default |
-|---|---|
-| `TICKET_BOARD_PIPELINE` | `~/.ratified/bin/pipeline.py` |
-| `TICKET_BOARD_PYTHON` | `python3` |
-| `TICKET_BOARD_GIT` | `git` |
-| `TICKET_BOARD_GH` | `gh` |
-| `TICKET_BOARD_ORCA` | `orca` |
-| `TICKET_BOARD_PATH` | Homebrew, system and Orca app `bin` folders |
-
-Orca starts plugin workers with a short `PATH`. Set the variables in the environment Orca starts from when a tool lives somewhere else.
+- Workflow Guard reads `bin/roles.toml`, `bin/roles.local.toml` and `bin/worker-settings.json`.
+- Ticket Board reads the JSON from `pipeline.py status` and the files in `/tmp/<ticket>/`.
+- Diff Tour reads and writes the `.difftour.json` file from `review-gate.py guide`.
 
 ## Automations
 
