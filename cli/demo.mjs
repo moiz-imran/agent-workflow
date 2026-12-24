@@ -63,18 +63,20 @@ function style(enabled) {
   return { bold: paint('1'), dim: paint('2'), red: paint('31'), green: paint('32'), yellow: paint('33'), cyan: paint('36') };
 }
 
-function sleep(ms) {
-  if (ms > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+/** Wait, and let Node run the Ctrl-C handler: setImmediate fires only after waiting signals are handled. */
+async function sleep(ms) {
+  await new Promise((done) => { setImmediate(done); });
+  if (ms > 0) await new Promise((done) => { setTimeout(done, ms); });
 }
 
 /**
- * Run the demo. Returns the exit code: 0 when the gate blocked and allowed each push as expected.
+ * Run the demo. Resolves to the exit code: 0 when the gate blocked and allowed each push as expected.
  * pause: milliseconds between lines (0 for none). keep: leave the temporary folders in place.
  */
-export function demo({ pause = 0, keep = false, color = false, log = console.log } = {}) {
+export async function demo({ pause = 0, keep = false, color = false, log = console.log } = {}) {
   const c = style(color);
-  const say = (text = '') => { log(text); sleep(pause); };
-  const step = (n, text) => { log(''); say(c.bold(`${n}. ${text}`)); };
+  const say = async (text = '') => { log(text); await sleep(pause); };
+  const step = async (n, text) => { log(''); await say(c.bold(`${n}. ${text}`)); };
   const row = (label, text) => say(`   ${label.padEnd(9)} ${text}`);
   const cmd = (text) => say(`   ${c.dim('$')} ${c.cyan(text)}`);
 
@@ -121,26 +123,26 @@ export function demo({ pause = 0, keep = false, color = false, log = console.log
     const answer = JSON.parse(out);
     return answer.hookSpecificOutput?.permissionDecisionReason ?? answer.reason ?? out.trim();
   };
-  const blocked = (reason) => {
+  const blocked = async (reason) => {
     const m = reason.match(/tree ([0-9a-f]+) has no CLEAN review receipt, so this exact code has not passed the review loop/);
-    row('gate', `${c.red('BLOCKED')}  ${m ? `${m[0]}.` : reason}`);
+    await row('gate', `${c.red('BLOCKED')}  ${m ? `${m[0]}.` : reason}`);
   };
 
   /** The fake builder's round: write the code, run the repo's checks, save the snapshot for the reviewer. */
-  const build = (round, files, what) => {
+  const build = async (round, files, what) => {
     write(files);
-    row('builder', what);
+    await row('builder', what);
     py('checks.py', 'run', '--repo', repo, '--ticket', ticket);
-    row('checks', `unit tests ${c.green('PASS')}`);
+    await row('checks', `unit tests ${c.green('PASS')}`);
     py('round.py', 'save', '--ticket', ticket, '--round', String(round), '--repo', repo, ...(round === 1 ? ['--base', 'base'] : []));
     py('ticket.py', 'ready', '--ticket', ticket, '--repo', repo); // the check a real review brief must pass
     const tree = readFileSync(join(SCRATCH, ticket, `${REPO}-round-${round}.tree`), 'utf8').split(/\s/)[0];
-    row(`round ${round}`, `snapshot ${short(tree)} saved for review`);
+    await row(`round ${round}`, `snapshot ${short(tree)} saved for review`);
     return tree;
   };
 
   /** The fake reviewer: a fresh verdict on one snapshot, recorded by the real pipeline.py. */
-  const review = (round, tree, clean) => {
+  const review = async (round, tree, clean) => {
     const verdict = join(work, `verdict-${round}.json`);
     writeFileSync(verdict, JSON.stringify({
       snapshot: tree, scope: 'ticket', review_type: 'full', status: clean ? 'CLEAN' : 'FINDINGS',
@@ -150,8 +152,8 @@ export function demo({ pause = 0, keep = false, color = false, log = console.log
       summary: clean ? 'Fake review: CLEAN.' : 'Fake review: FINDINGS.',
     }));
     py('pipeline.py', 'record-review', '--ticket', ticket, '--repo', repo, '--round', String(round), '--verdict', verdict);
-    if (clean) row('reviewer', `${c.green('CLEAN')}  F1 resolved, nothing left to fix`);
-    else row('reviewer', `${c.yellow('FINDINGS')}  ${FINDING.id} ${FINDING.severity} (${FINDING.file}) ${FINDING.summary}`);
+    if (clean) await row('reviewer', `${c.green('CLEAN')}  F1 resolved, nothing left to fix`);
+    else await row('reviewer', `${c.yellow('FINDINGS')}  ${FINDING.id} ${FINDING.severity} (${FINDING.file}) ${FINDING.summary}`);
   };
 
   const push = 'git push origin main';
@@ -193,64 +195,67 @@ export function demo({ pause = 0, keep = false, color = false, log = console.log
     writeFileSync(join(SCRATCH, ticket, 'design.md'), 'Add a discount argument to total() in invoice.py.\n');
     writeFileSync(join(SCRATCH, ticket, `${REPO}-failure-modes.md`), '- The fake builder wrote fixed code.\n');
 
-    say(c.bold('ratified demo: the push gate, with fake agents'));
-    say('No model calls and no tokens. A scripted builder and reviewer stand in for the agents;');
-    say('the gate, checks and review records are the real scripts from this package.');
-    say(c.dim(`Ticket ${ticket}: add a discount to invoice totals, in a throwaway repo called ${REPO}.`));
+    await say(c.bold('ratified demo: the push gate, with fake agents'));
+    await say('No model calls and no tokens. A scripted builder and reviewer stand in for the agents;');
+    await say('the gate, checks and review records are the real scripts from this package.');
+    await say(c.dim(`Ticket ${ticket}: add a discount to invoice totals, in a throwaway repo called ${REPO}.`));
 
-    step(1, 'The builder writes the change');
-    const first = build(1, CODE.round1, 'added a discount argument to total() and a test');
+    await step(1, 'The builder writes the change');
+    const first = await build(1, CODE.round1, 'added a discount argument to total() and a test');
     git('add', '-A');
     git('commit', '-qm', 'feat: discount on invoice totals');
 
-    step(2, 'The agent tries to push before any review');
-    cmd(push);
+    await step(2, 'The agent tries to push before any review');
+    await cmd(push);
     const refused = gate(push);
     if (!refused) throw new DemoError('step 2: the gate let an unreviewed push through');
-    blocked(refused);
+    await blocked(refused);
 
-    step(3, `A fresh reviewer checks snapshot ${short(first)}`);
-    review(1, first, false);
+    await step(3, `A fresh reviewer checks snapshot ${short(first)}`);
+    await review(1, first, false);
 
-    step(4, 'The builder repairs it, and another fresh reviewer checks the new snapshot');
-    const second = build(2, CODE.round2, 'stopped the total at 0 and added a test for it');
-    review(2, second, true);
+    await step(4, 'The builder repairs it, and another fresh reviewer checks the new snapshot');
+    const second = await build(2, CODE.round2, 'stopped the total at 0 and added a test for it');
+    await review(2, second, true);
     const minted = py('review-gate.py', 'receipt', '--ticket', ticket).trim();
     receipts.push(minted);
-    row('receipt', `CLEAN receipt recorded for tree ${short(minted)}`);
+    await row('receipt', `CLEAN receipt recorded for tree ${short(minted)}`);
     git('add', '-A');
     git('commit', '-qm', 'fix: a discount never makes the total negative');
 
-    step(5, 'The agent pushes the reviewed code');
-    cmd(push);
+    await step(5, 'The agent pushes the reviewed code');
+    await cmd(push);
     const denied = gate(push);
     if (denied) throw new DemoError(`step 5: the gate blocked the reviewed code: ${denied}`);
-    row('gate', `${c.green('ALLOWED')}  tree ${short(git('rev-parse', 'HEAD^{tree}').trim())} has a CLEAN receipt`);
+    await row('gate', `${c.green('ALLOWED')}  tree ${short(git('rev-parse', 'HEAD^{tree}').trim())} has a CLEAN receipt`);
     git('push', '-q', 'origin', 'main');
-    row('pushed', 'main -> origin');
+    await row('pushed', 'main -> origin');
 
-    step(6, 'Someone changes the code after the review');
+    await step(6, 'Someone changes the code after the review');
     write(CODE.late);
     git('commit', '-qam', 'refactor: simplify total');
-    row('edit', 'removed the floor at 0 from total() after the CLEAN review');
-    cmd(push);
+    await row('edit', 'removed the floor at 0 from total() after the CLEAN review');
+    await cmd(push);
     const again = gate(push);
     if (!again) throw new DemoError('step 6: the gate let a change made after the review through');
-    blocked(again);
+    await blocked(again);
 
     log('');
-    say(c.bold('What you just saw'));
-    say('- A receipt covers one exact tree. Any change after CLEAN needs a fresh review before a push or a PR.');
-    say('- The same hook runs before shell commands in Claude Code, Codex and Antigravity.');
-    say('- An agent can skip the review only with REVIEW_GATE_SKIP set to your reason, and every skip is logged.');
+    await say(c.bold('What you just saw'));
+    await say('- A receipt covers one exact tree. Any change after CLEAN needs a fresh review before a push or a PR.');
+    await say('- The same hook runs before shell commands in Claude Code, Codex and Antigravity.');
+    await say('- An agent can skip the review only with REVIEW_GATE_SKIP set to your reason, and every skip is logged.');
     log('');
-    say(c.bold('Make it yours'));
-    say('- roles.local.toml: which agent and model plays each role');
-    say('- gates.local.toml: which repos are gated');
-    say('- checks.local.toml: the checks each repo runs before a review');
-    say(`Install it with ${c.cyan('npx ratified init')}. These files live in ~/.ratified/bin/.`);
-    if (keep) say(c.dim(`Kept ${work} and ${join(SCRATCH, ticket)}`));
+    await say(c.bold('Make it yours'));
+    await say('- roles.local.toml: which agent and model plays each role');
+    await say('- gates.local.toml: which repos are gated');
+    await say('- checks.local.toml: the checks each repo runs before a review');
+    await say(`Install it with ${c.cyan('npx ratified init')}. These files live in ~/.ratified/bin/.`);
+    if (keep) await say(c.dim(`Kept ${work} and ${join(SCRATCH, ticket)}`));
     return 0;
+  } catch (e) {
+    await sleep(0); // Ctrl-C also stops the running script: exit as interrupted, not with its error
+    throw e;
   } finally {
     process.removeListener('SIGINT', interrupted);
     cleanup();

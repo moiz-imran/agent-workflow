@@ -472,7 +472,7 @@ function main() {
 }
 
 try {
-  process.exitCode = main() ?? 0;
+  process.exitCode = await main() ?? 0;
 } catch (e) {
   if (!(e instanceof Stop || e instanceof DemoError) && !e.code?.startsWith?.('ERR_PARSE_ARGS')) throw e;
   console.error(`ratified: ${e.message}`);
