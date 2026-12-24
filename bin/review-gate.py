@@ -1958,7 +1958,7 @@ function renderVerifyStrip() {
   const roleTag = (lbl, entry) => `<span class="v-role"><span>${lbl}</span>${esc(entry?.agent || 'agent')}</span>`;
   $('#verifyStrip').innerHTML = `
     <div class="v-chain">
-      ${roleTag('Plan', r.planner || r.investigator)}<span class="v-arrow">→</span>
+      ${roleTag('Plan', r.planner)}<span class="v-arrow">→</span>
       ${roleTag('Build', r.builder)}<span class="v-arrow">→</span>
       ${roleTag('Review', r.reviewer)}
     </div>
@@ -1986,7 +1986,7 @@ function renderAudit() {
 
   $('#auditInner').innerHTML = `
     <div class="pipeline-strip">
-      ${roleBox('1', 'Planner', r.planner || r.investigator, 'Read-only discovery, field refs & spec contract')}
+      ${roleBox('1', 'Planner', r.planner, 'Read-only discovery, field refs & spec contract')}
       ${roleBox('2', 'Builder', r.builder, 'Implements slices & repairs reviewer findings')}
       ${roleBox('3', 'Reviewer', r.reviewer, 'Independent read-only cross-model review')}
       <div class="role-card">
