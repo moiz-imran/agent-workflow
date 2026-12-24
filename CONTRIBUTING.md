@@ -44,7 +44,7 @@ Use [Conventional Commits](https://www.conventionalcommits.org/) with an optiona
 
 ## Releases
 
-[release-please](https://github.com/googleapis/release-please) reads the commits on `main` and keeps a release pull request open. When the maintainer merges it, `.github/workflows/release.yml` publishes the `ratified` package to npm. Do not change the version in `package.json` by hand.
+[release-please](https://github.com/googleapis/release-please) reads the commits on `main` and keeps a release pull request open. When the maintainer merges it, `.github/workflows/release.yml` stages the new version on npm. The version goes live when the maintainer approves it on npm with two-factor authentication. Do not change the version in `package.json` by hand.
 
 ## Review
 
