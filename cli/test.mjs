@@ -287,13 +287,38 @@ test('symlinked skills and instruction files stay symlinks', () => {
   assert.equal(h.read('dotfiles/review-loop/SKILL.md'), 'mine\n');
 });
 
+test('a skills folder and an instructions file that two agents share are changed once', () => {
+  const h = home();
+  h.write('.claude/CLAUDE.md', '# Mine\n');
+  mkdirSync(h.path('.agents/skills'), { recursive: true });
+  symlinkSync(h.path('.agents/skills'), h.path('.claude/skills'));
+  symlinkSync(h.path('.claude/CLAUDE.md'), h.path('.codex/AGENTS.md'));
+  const first = h.cli('init');
+  assert.equal(first.status, 0, first.out);
+  assert.equal(h.read('.claude/CLAUDE.md').split('ratified:start').length, 2);
+  assert.match(h.cli('init').out, /Nothing to change/);
+
+  const skill = '.agents/skills/fe-review/SKILL.md';
+  const shipped = h.read(skill);
+  h.write(skill, 'edited');
+  const forced = h.cli('init --force');
+  assert.equal(forced.status, 0, forced.out);
+  assert.equal(h.read(skill), shipped);
+
+  const next = release('9.4.0', (dir) => rmSync(join(dir, 'skills/review-rubric'), { recursive: true }));
+  const updated = h.cli('update', next);
+  assert.equal(updated.status, 0, updated.out);
+  assert.ok(!existsSync(h.path('.agents/skills/review-rubric')));
+});
+
 test('a symlink to a missing file is reported and kept', () => {
   const h = home();
-  for (const f of ['.claude/CLAUDE.md', '.codex/hooks.json']) symlinkSync(h.path('not-mounted'), h.path(f));
+  for (const f of ['.claude/CLAUDE.md', '.claude/skills', '.codex/hooks.json']) symlinkSync(h.path('not-mounted'), h.path(f));
   const { status, out } = h.cli('init');
   assert.equal(status, 1, out);
-  for (const f of ['.claude/CLAUDE.md', '.codex/hooks.json']) {
-    assert.ok(out.includes(`~/${f}: is a symlink to a missing file`), out);
+  assert.equal(h.cli('doctor').out.match(/it is a symlink to a missing target/g)?.length, 3);
+  for (const f of ['.claude/CLAUDE.md', '.claude/skills', '.codex/hooks.json']) {
+    assert.ok(out.includes(`~/${f}: is a symlink to a missing target`), out);
     assert.ok(lstatSync(h.path(f)).isSymbolicLink());
   }
 });

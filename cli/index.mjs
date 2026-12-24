@@ -190,12 +190,25 @@ function plan(record, force) {
   roots.push(ROOT);
   for (const name of PAYLOAD) planTree(join(PKG, name), join(ROOT, name));
 
+  /** Two agents can share one file or folder through a symlink. Change it once, for the first agent. */
+  const seen = new Set();
+  function shared(path) {
+    const real = existsSync(path) ? realpathSync(path) : path;
+    if (!seen.has(real)) {
+      seen.add(real);
+      return false;
+    }
+    notes.push(`${show(path)}: shared with another agent through a symlink, so it was handled once`);
+    return true;
+  }
+
   const agents = findAgents();
   for (const agent of agents) {
     if (linkedSkills(agent)) {
       notes.push(`${agent.name}: skills.json already points at a folder with the skills`);
       continue;
     }
+    if (danglingLink(agent.skills) || shared(agent.skills)) continue;
     roots.push(agent.skills);
     for (const skill of readdirSync(join(PKG, 'skills'))) {
       const to = join(agent.skills, skill);
@@ -225,7 +238,7 @@ function plan(record, force) {
   /** Writing through a link whose target is missing would replace the user's link with a file. */
   function danglingLink(path) {
     const dangling = isLink(path) && !existsSync(path);
-    if (dangling) attention.push(`${show(path)}: is a symlink to a missing file, left as it is`);
+    if (dangling) attention.push(`${show(path)}: is a symlink to a missing target, left as it is`);
     return dangling;
   }
 
@@ -234,7 +247,7 @@ function plan(record, force) {
     const text = existsSync(path) ? readFileSync(path, 'utf8') : '';
     const block = instructionBlock(agent.template);
     const { block: old, broken, before, after, outside } = findBlock(text);
-    if (danglingLink(path)) continue;
+    if (danglingLink(path) || shared(path)) continue;
     if (old && namesOldRoot(outside)) attention.push(`${show(path)}: your text names the old folder ${OLD_ROOT}. Change those paths to ~/.ratified/`);
     if (broken) {
       attention.push(`${show(path)}: needs exactly one ratified:start and one ratified:end marker, left as it is`);
@@ -399,13 +412,14 @@ function doctor() {
   for (const agent of agents) {
     const config = existsSync(agent.hooks) ? readJson(agent.hooks) : {};
     const hooked = hasGate(agent, config);
-    report(hooked, `${agent.name}: hook in ${show(agent.hooks)}`, 'run `npx ratified init`');
+    const fix = (path) => (isLink(path) && !existsSync(path) ? 'it is a symlink to a missing target' : 'run `npx ratified init`');
+    report(hooked, `${agent.name}: hook in ${show(agent.hooks)}`, fix(agent.hooks));
     if (hooksOff(agent, config)) report(false, `${agent.name}: hooks are on`, `remove disableAllHooks from ${show(agent.hooks)}`);
     if (hooked && agent.bin === 'codex') console.log('     Codex runs it only after you trust it. This cannot be checked here: look in /hooks');
-    report(linkedSkills(agent) || existsSync(join(agent.skills, 'review-loop', 'SKILL.md')), `${agent.name}: skills`, 'run `npx ratified init`');
+    report(linkedSkills(agent) || existsSync(join(agent.skills, 'review-loop', 'SKILL.md')), `${agent.name}: skills`, fix(agent.skills));
     const text = existsSync(agent.instructions) ? readFileSync(agent.instructions, 'utf8') : '';
     const told = /\.ratified|ratified:start|agent-workflow/.test(text) && !namesOldRoot(text) && !findBlock(text).broken;
-    report(told, `${agent.name}: instructions in ${show(agent.instructions)}`, 'run `npx ratified init`');
+    report(told, `${agent.name}: instructions in ${show(agent.instructions)}`, fix(agent.instructions));
   }
 
   const [base, local] = ['roles.toml', 'roles.local.toml'].map((f) => join(ROOT, 'bin', f)).map((p) => (existsSync(p) ? readToml(p) : {}));
