@@ -1,6 +1,6 @@
 /** Packs the real npm tarball and runs it against temporary home folders. Run with `npm test`. */
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import {
   appendFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync,
   symlinkSync, writeFileSync,
@@ -381,4 +381,24 @@ test('demo --keep leaves the repo and ticket folder to look at', () => {
     rmSync(work, { recursive: true, force: true });
     rmSync(folder, { recursive: true, force: true });
   }
+});
+
+test('Ctrl-C stops the demo and removes what it made', { timeout: 60_000 }, async () => {
+  const h = home();
+  const tmp = join(h.dir, 'tmp');
+  mkdirSync(tmp);
+  // Its own process group, signalled as a whole: that is what a terminal does on Ctrl-C.
+  const p = spawn(process.execPath, [join(PKG, 'cli/index.mjs'), 'demo'], { env: { ...h.env, TMPDIR: tmp }, detached: true });
+  let out = '';
+  let sent = false;
+  p.stderr.on('data', (d) => { out += d; });
+  p.stdout.on('data', (d) => {
+    out += d;
+    if (!sent && /builder +added/.test(out)) { sent = true; process.kill(-p.pid, 'SIGINT'); }
+  });
+  const status = await new Promise((done) => { p.on('close', done); });
+  assert.equal(status, 130, out);
+  assert.doesNotMatch(out, /What you just saw|failed:/);
+  assert.deepEqual(readdirSync(tmp), []);
+  assert.ok(!existsSync(join('/tmp', out.match(/Ticket (DEMO-\d+)/)[1])));
 });
