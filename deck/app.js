@@ -81,14 +81,14 @@ const deck = [
     "states": [
       {
         "title": "One thread runs the ticket",
-        "caption": "It plans, briefs and accepts. It never edits the code.",
+        "caption": "It plans, briefs and accepts. Builders write the code.",
         "task": 230,
         "label": "Task",
         "visual": "flow",
         "ownerIntro": true,
         "payload": [
           "Orchestrator · Opus",
-          "Plans · Briefs · Accepts · Never edits code"
+          "Plans · Briefs · Accepts · Small repairs only"
         ]
       }
     ]
@@ -263,8 +263,8 @@ const deck = [
         "reveal": 0
       },
       {
-        "title": "A fresh controller for each round",
-        "caption": "It pins the snapshot, briefs a fresh reviewer and keeps the ledger.",
+        "title": "A fresh reviewer for each round",
+        "caption": "Scripts pin the snapshot, start the reviewer and record its verdict.",
         "task": 740,
         "label": "Change v1",
         "visual": "intake",
@@ -387,7 +387,7 @@ const deck = [
       },
       {
         "title": "The review has a clear endpoint",
-        "caption": "A clean review, or the push stops. The small things still get fixed.",
+        "caption": "A clean review, or the push stops. The small things stay visible.",
         "task": 740,
         "label": "Checked v2",
         "visual": "clean",
@@ -693,7 +693,7 @@ const visuals = {
         <span class="visual-kicker">Fresh review context</span>
         <div class="brief-line" data-level="0"><b>Expected behavior</b><span>Reviewed spec + current decisions</span></div>
         <div class="brief-line decision-brief" data-level="0"><b>Current decision</b><span><span class="artifact-key decision-key">D1</span> Don’t notify on a move.</span></div>
-        <div class="brief-line controller-line" data-level="1"><b>Fresh controller</b><span>Pins v1 · briefs a fresh Sol reviewer · keeps the ledger</span></div>
+        <div class="brief-line reviewer-line" data-level="1"><b>Fresh reviewer</b><span>Sol, read-only · checks v1 · a script keeps the ledger</span></div>
       </div>
     </div>`,
   clean: `
@@ -713,7 +713,7 @@ const visuals = {
         <h2>CLEAN</h2>
         <div class="gate-row gate-open"><b>Clean</b><span>Push and PR allowed <i>→</i> human reviewer</span></div>
         <div class="gate-row gate-blocked"><b>Not clean</b><span>A hook blocks any push or PR</span></div>
-        <div class="gate-row gate-polish"><b>Polish</b><span>The final reviewer fixes Minor and Nit. The receipt carries over.</span></div>
+        <div class="gate-row gate-polish"><b>Polish</b><span>Minor and Nit don’t block. The human reviewer still sees them.</span></div>
       </section>
     </div>`,
   fit: `
@@ -727,7 +727,7 @@ const visuals = {
       <div class="setup-file"><h2>CLAUDE.md</h2><span>Claude and Codex · excerpt</span></div>
       <p class="setup-rule" data-level="0">On a ticket the main thread is the orchestrator, and Opus builder children write the code.</p>
       <p class="setup-rule" data-level="1">Codex investigates, reviews and verifies in its own context and hands back compact evidence.</p>
-      <p class="setup-rule" data-level="2">Review rounds: a fresh Opus controller child per round runs the review-loop skill and starts one fresh read-only Codex reviewer.</p>
+      <p class="setup-rule" data-level="2">Review rounds: <code>pipeline.py</code> starts one fresh read-only Codex reviewer per round and records its verdict.</p>
       <div class="setup-hook"><span class="setup-hook-label">settings.json · PreToolUse hooks · enforced</span>
         <p>review brief → blocked until <code>ticket.py ready</code> passes</p>
         <p><code>git push</code>, <code>gh pr create</code> → blocked without a <b>CLEAN</b> receipt</p>
@@ -785,7 +785,7 @@ const visuals = {
         <span class="payoff-mark"><span class="payoff-num">04</span><svg class="payoff-check" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11"/><path d="M7 12.5l3.2 3.2L17 9"/></svg></span>
         <div class="payoff-want"><p>Stop carrying review findings</p><span class="payoff-before">Me, relaying every round</span></div>
         <span class="payoff-link" aria-hidden="true"><i></i></span>
-        <div class="payoff-tile"><span class="visual-kicker">Review rounds</span><h3>Controller, delta, final</h3><p>Without me in the middle</p></div>
+        <div class="payoff-tile"><span class="visual-kicker">Review rounds</span><h3>Full, delta, final</h3><p>Without me in the middle</p></div>
       </div>
     </div>`
 };

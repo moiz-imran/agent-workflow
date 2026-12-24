@@ -16,7 +16,7 @@ The workflow names roles, not models. [`bin/roles.toml`](bin/roles.toml) says wh
 
 | Role | My default | Does |
 |---|---|---|
-| **Orchestrator** | Claude Opus, the thread you talk to | Owns `decisions.md`, every question to you, the gates and the dispatching. Doesn't write or explore product code. |
+| **Orchestrator** | Claude Opus, the thread you talk to | Owns `decisions.md`, every question to you, the gates and the dispatching. Doesn't explore product code, and writes only small repairs. |
 | **Investigator** | Codex, read-only | Maps the code before anyone designs: `path:line` evidence, every writer and reader of the data the ticket touches, options, and the open questions (`NEEDS_DECISION`). |
 | **Builder** | a Claude Opus child per phase | Writes the code for one phase and makes every repair in it. Never decides product questions; returns them. |
 | **Reviewer** | a fresh Codex child per round, read-only | Reviews the exact snapshot against the rubrics, standards and decisions, and returns a JSON verdict. `pipeline.py record-review` checks it and writes the ledger, `outcomes.csv` and the receipt. |
