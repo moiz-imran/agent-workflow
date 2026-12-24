@@ -115,7 +115,9 @@ function withGate(agent, data) {
 }
 
 function instructionBlock(template) {
-  const text = readFileSync(join(PKG, 'templates', template), 'utf8').replace(/<!--[\s\S]*?-->\s*/, '').trim();
+  const raw = readFileSync(join(PKG, 'templates', template), 'utf8');
+  const end = raw.indexOf('-->'); // drop the note to people who copy the template by hand
+  const text = (end < 0 ? raw : raw.slice(0, raw.indexOf('<!--')) + raw.slice(end + 3).trimStart()).trim();
   return `<!-- ratified:start (managed by ratified; write your own text outside this block) -->\n${text}\n<!-- ratified:end -->`;
 }
 
