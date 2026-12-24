@@ -250,6 +250,7 @@ def install(ref, home, trial_dir, case, args):
     for section, agent, model, effort in (("orchestrator", None, args.claude_model, args.claude_effort),
                                           ("builder", None, args.claude_model, args.claude_effort),
                                           ("planner", planner_agent, planner_model or args.codex_model, args.codex_effort),
+                                          # workflow versions from before the planner role read this section
                                           ("investigator", planner_agent, planner_model or args.codex_model, args.codex_effort),
                                           ("reviewer", None, args.codex_model, args.codex_effort)):
         if agent:  # another agent's effort names may differ, so leave its effort unset
@@ -1839,7 +1840,7 @@ def main():
         sp.add_argument("--claude-effort", default="medium")
         sp.add_argument("--codex-model", help="planners and reviewers; roles.toml's model when omitted")
         sp.add_argument("--codex-effort", default="medium")
-        sp.add_argument("--planner", help="planner and investigator as AGENT:MODEL, e.g. "
+        sp.add_argument("--planner", help="planner as AGENT:MODEL, e.g. "
                                           "antigravity:gemini-pro-orchestrator-neon (default: roles.toml's planner)")
         sp.add_argument("--max-worker-calls", type=int, default=20)
 

@@ -50,6 +50,7 @@ def infer_role(provider, prompt):
         return "review_controller"
     if re.search(r"\brole:\s*(?:independent\s+read-only\s+)?reviewer\b", p) or provider == "codex":
         return "reviewer"
+    # Sessions from before the planner role say "Role: investigator".
     if re.search(r"\brole:\s*(?:planner|investigator)\b|write .*spec\.md|write map\.md", p) or provider == "antigravity":
         return "planner"
     if re.search(r"\brole:\s*builder\b|repair round \d+", p):

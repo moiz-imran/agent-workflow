@@ -69,14 +69,9 @@ def load_host(local):
 HOST = load_host(ROLES.get("host") or {})
 
 
-def role_spec(name, roles=ROLES):
-    """The role table from roles.toml (planner falls back to investigator when omitted)."""
-    return roles.get(name) or (roles["investigator"] if name == "planner" and "investigator" in roles else roles[name])
-
-
 def role(name, host=HOST):
     """The host's agent, model and effort flags for a role in roles.toml."""
-    r = role_spec(name)
+    r = ROLES[name]
     # effort is optional: some agents take no effort flag.
     effort = host["effort"].format(effort=r["effort"]) if r.get("effort") else ""
     return host["agent"].format(agent=r["agent"], provider=host["providers"].get(r["agent"], r["agent"]),
@@ -134,7 +129,7 @@ def orca_models(agent, runner=None):
 
 def check_role_model(name, roles=ROLES, host=HOST, cache=None, runner=None, check_all_efforts=False):
     """Verify one role's model and effort against Orca's catalog. Returns ('ok'|'fail'|'skip', detail)."""
-    r = role_spec(name, roles)
+    r = roles[name]
     agent, model = r["agent"], r["model"]
     if cache is not None and agent in cache:
         st, catalog = cache[agent]
@@ -181,7 +176,6 @@ PLAYBOOK = "~/.ratified/ticket-workflow.md"
 READ_ALL = f"Read {PLAYBOOK} first and follow your role in it."
 # Builders and planners read only their sections: the rest of the playbook is the orchestrator's.
 READ = {"builder": f"Read only these sections of {PLAYBOOK}: Roles, After implementing, Repairing findings. The rest is the orchestrator's.",
-        "investigator": f"Read only these sections of {PLAYBOOK}: Roles, Scratch files. The rest is the orchestrator's.",
         "planner": f"Read only these sections of {PLAYBOOK}: Roles, Scratch files, Before coding. The rest is the orchestrator's."}
 ROUND_STATUS = {"CLEAN", "FINDINGS", "NEEDS_DECISION", "DELTA_PASS", "INCOMPLETE"}
 REQUIRED = ("blocking", "should-fix")

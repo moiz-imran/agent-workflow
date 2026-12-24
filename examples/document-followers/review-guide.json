@@ -1,43 +1,42 @@
 {
-  "summary": "Illustrative: text changes notify followers; moves and formatting do not; copies start without followers.",
-  "base": "HEAD",
+  "summary": "Followers are notified once, and only when the text changes. A move keeps the followers. A copy starts with none.",
+  "base": "a908ec13d999db0779b3653d301d373313d4847e",
   "order": [
     {
-      "path": "src/documents/copy.ts",
-      "why": "F1 repaired: copies start without followers.",
-      "decisions": []
+      "path": "src/documents/edit.ts",
+      "why": "Text edits notify. Formatting-only edits don't.",
+      "decisions": ["D2"]
     },
     {
       "path": "src/documents/move.ts",
-      "why": "Moves retain followers without notifying.",
-      "decisions": [
-        "D1"
-      ]
+      "why": "A move keeps the followers and notifies nobody.",
+      "decisions": ["D1"]
     },
     {
-      "path": "src/documents/edit.ts",
-      "why": "Text edits notify; formatting does not.",
-      "decisions": [
-        "D2"
-      ]
+      "path": "src/documents/copy.ts",
+      "why": "A copy starts with no followers (F1)."
+    },
+    {
+      "path": "test/documents.test.ts",
+      "why": "One test for each rule in the spec."
     }
   ],
   "skim": [],
   "decisions": {
-    "D1": "Don't notify followers when a document moves.",
+    "D1": "Don't notify followers on a move.",
     "D2": "Formatting-only edits don't notify."
   },
   "checks": [
     {
-      "cmd": "npm test -- documents",
-      "result": "illustrative pass; not executed"
+      "cmd": "node --test",
+      "result": "pass"
     }
   ],
   "pushback": [
     {
       "path": "src/documents/copy.ts",
-      "line": 42,
-      "what": "F1: copy inherited followers.",
+      "line": 46,
+      "what": "F1: a copy kept the original's followers.",
       "fixed": true
     }
   ],

@@ -25,12 +25,6 @@ model = "gpt-6.2-sol"
 effort = "medium"
 efforts = ["low"]
 
-[investigator]  # alias for standalone read-only investigation
-agent = "codex"
-model = "gpt-6.2-sol"
-effort = "medium"
-efforts = ["low"]
-
 [builder]
 agent = "claude"
 model = "claude-opus-5-6"

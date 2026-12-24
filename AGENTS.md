@@ -22,7 +22,7 @@ A published playbook for ticket work across Claude and Codex: an orchestrator, C
 | `cli/` | The `ratified` npm command (`index.mjs`: `init`, `update`, `doctor`, `demo`), the demo (`demo.mjs`, with its scripted agents), its tests (`test.mjs`) and the demo recording (`demo.tape`, `record-demo.sh`). `package.json` `files` lists what the package ships. |
 | `docs/` | `scratch-files.md` (scratch file formats) and `hosts.md` (Claude Code, T3 Code, Orca). |
 | `adapters/` | One folder per host. `pipeline.py` reads each one's `host.toml`. `orca/` also holds scripts for Orca hooks and automations. |
-| `examples/document-followers/` | One ticket worked end to end, from the first version. |
+| `examples/document-followers/` | One ticket worked end to end. The scripts wrote the ledger, `outcomes.csv`, `app-baseline.diff` and `pr.md`; the rest is written by hand. |
 | `eval/` | Evaluation harness (`run.py`, `worker.py`, `stats.py`, `fake_agent.py`), its tests in `eval/tests/`, and its cases in `eval/cases/`. |
 | `eval/cases/*/repo/`, `fake/`, `hidden/` | Fixture code for eval cases. It contains planted bugs on purpose. |
 | `deck/` | Static talk slides (`index.html`, `app.js`, `style.css`), served by GitHub Pages. |

@@ -636,7 +636,7 @@ h1 {
 #route-builder { visibility: hidden; }
 #branch-builder.current #route-builder { visibility: visible; }
 #thread-owner.intro { fill: var(--mint); }
-.controller-line b { color: var(--mint); }
+.reviewer-line b { color: var(--mint); }
 .gate-row.gate-polish b { color: var(--mint); }
 .setup-hook p + p { margin-top: 4px; }
 .ready-layout { display: grid; grid-template-columns: 1.1fr 1fr; gap: 8%; align-items: center; padding-block: 12px; }

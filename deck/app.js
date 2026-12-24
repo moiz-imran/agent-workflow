@@ -81,27 +81,27 @@ const deck = [
     "states": [
       {
         "title": "One thread runs the ticket",
-        "caption": "It plans, briefs and accepts. It never edits the code.",
+        "caption": "It plans, briefs and accepts. Builders write the code.",
         "task": 230,
         "label": "Task",
         "visual": "flow",
         "ownerIntro": true,
         "payload": [
           "Orchestrator · Opus",
-          "Plans · Briefs · Accepts · Never edits code"
+          "Plans · Briefs · Accepts · Small repairs only"
         ]
       }
     ]
   },
   {
-    "name": "Investigator",
+    "name": "Planner",
     "minutes": "1½ min",
     "states": [
       {
-        "title": "Give investigation its own context",
-        "caption": "Sol maps the code, read-only. Opus decides and builds.",
+        "title": "Give planning its own context",
+        "caption": "Sol maps the code and writes the spec, read-only. Opus decides and builds.",
         "task": 230,
-        "label": "Investigating",
+        "label": "Planning",
         "visual": "flow",
         "trip": "reader",
         "station": "Tracing the code",
@@ -110,19 +110,19 @@ const deck = [
     ]
   },
   {
-    "name": "Inside the Investigator",
+    "name": "Inside the Planner",
     "minutes": "½ min",
     "states": [
       {
         "title": "The exploration stays here",
-        "caption": "The Investigator keeps the exploration. The Builder gets the relevant findings.",
+        "caption": "The Planner keeps the exploration. The Builder gets the relevant findings.",
         "task": 230,
-        "label": "Investigating",
+        "label": "Planning",
         "visual": "evidence"
       },
       {
         "title": "The useful evidence comes back",
-        "caption": "The Investigator sends back a map the Builder can follow.",
+        "caption": "The Planner sends back a map and a spec the Builder can follow.",
         "task": 230,
         "label": "Handoff ready",
         "visual": "flow",
@@ -130,7 +130,7 @@ const deck = [
         "back": true,
         "station": "Handoff delivered",
         "payload": [
-          "map.md",
+          "map.md · spec.md",
           "Behavior · Code links · Open questions"
         ]
       }
@@ -263,8 +263,8 @@ const deck = [
         "reveal": 0
       },
       {
-        "title": "A fresh controller for each round",
-        "caption": "It pins the snapshot, briefs a fresh reviewer and keeps the ledger.",
+        "title": "A fresh reviewer for each round",
+        "caption": "Scripts pin the snapshot, start the reviewer and record its verdict.",
         "task": 740,
         "label": "Change v1",
         "visual": "intake",
@@ -337,25 +337,8 @@ const deck = [
         "finding": "repaired"
       },
       {
-        "title": "A delta review checks the repair",
-        "caption": "v2 passes the ready gate again. The delta review checks only the repair.",
-        "task": 740,
-        "label": "Change v2",
-        "visual": "flow",
-        "trip": "review",
-        "back": true,
-        "roundTrip": "v2 · delta",
-        "station": "Delta · F1 verified",
-        "payload": [
-          "Delta · v2",
-          "F1 verified. A failed delta comes straight back."
-        ],
-        "packetLabel": "F1 · verified",
-        "finding": "verified"
-      },
-      {
         "title": "A final full review decides",
-        "caption": "A final full review on the final snapshot decides CLEAN.",
+        "caption": "A small repair goes straight to the final full review. A larger one gets a delta review first.",
         "task": 740,
         "label": "Checked v2",
         "visual": "flow",
@@ -387,7 +370,7 @@ const deck = [
       },
       {
         "title": "The review has a clear endpoint",
-        "caption": "A clean review, or the push stops. The small things still get fixed.",
+        "caption": "A clean review, or the push stops. The small things stay visible.",
         "task": 740,
         "label": "Checked v2",
         "visual": "clean",
@@ -526,7 +509,7 @@ const readyGateBeat = beats.findIndex(beat => beat.readyGate);
 const builderPath = x => `M${x} 196V247Q${x} 274 ${x - 26} 274H223Q198 274 198 294`;
 const routes = {
   reader: {
-    label: 'Investigator', detail: 'Read-only context', x: 48, y: 16,
+    label: 'Planner', detail: 'Read-only context', x: 48, y: 16,
     path: 'M230 196V156Q230 131 205 131H201Q182 131 182 106'
   },
   decision: {
@@ -635,7 +618,7 @@ const visuals = {
   evidence: `
     <div class="evidence-layout">
       <section class="context-room">
-        <span class="visual-kicker">Inside the Investigator’s context</span>
+        <span class="visual-kicker">Inside the Planner’s context</span>
         <div class="source-row"><span class="source-mark">↳</span><strong>Code path</strong><span>How the behavior starts</span></div>
         <div class="source-row"><span class="source-mark">↳</span><strong>Tests</strong><span>Cases already covered</span></div>
         <div class="source-row"><span class="source-mark">↳</span><strong>History</strong><span>Why it works this way</span></div>
@@ -648,7 +631,7 @@ const visuals = {
     </div>`,
   map: `
     <div class="document-layout">
-      <aside class="document-name"><span class="visual-kicker">Investigator → Builder</span><h2>map.md</h2><p>A short map with a way back to the evidence.</p></aside>
+      <aside class="document-name"><span class="visual-kicker">Planner → Builder</span><h2>map.md</h2><p>A short map with a way back to the evidence.</p></aside>
       <div class="document-sheet">
         <div class="document-row" data-level="0"><span class="row-number">01</span><div><h3>Current behavior</h3><p>What happens today and what the change touches.</p></div></div>
         <div class="document-row" data-level="1"><span class="row-number">02</span><div><h3>Code references</h3><p>Entry points and tests the Builder can inspect.</p></div></div>
@@ -682,8 +665,7 @@ const visuals = {
       <div class="document-sheet ledger-sheet">
         <div class="document-row"><span class="row-number">v1</span><div><h3>Full review · <span class="artifact-key">F1</span> Open</h3><p>The copy kept the original’s followers.</p></div></div>
         <div class="document-row"><span class="row-number">v2</span><div><h3>Builder fix · <code>copy.ts:42</code></h3><p>Copies now start with no followers.</p></div></div>
-        <div class="document-row ledger-verified"><span class="row-number">v2</span><div><h3>Delta review · <span class="artifact-key verified-key">F1</span> Verified</h3><p>tsc ✓ · eslint ✓ · vitest ✓</p></div></div>
-        <div class="document-row ledger-verified"><span class="row-number">v2</span><div><h3>Final full review · CLEAN</h3><p>No Blocking or Should-fix findings</p></div></div>
+        <div class="document-row ledger-verified"><span class="row-number">v2</span><div><h3>Final full review · <span class="artifact-key verified-key">F1</span> Verified · CLEAN</h3><p>No Blocking or Should-fix findings · tsc ✓ · eslint ✓ · vitest ✓</p></div></div>
       </div>
     </div>`,
   intake: `
@@ -693,7 +675,7 @@ const visuals = {
         <span class="visual-kicker">Fresh review context</span>
         <div class="brief-line" data-level="0"><b>Expected behavior</b><span>Reviewed spec + current decisions</span></div>
         <div class="brief-line decision-brief" data-level="0"><b>Current decision</b><span><span class="artifact-key decision-key">D1</span> Don’t notify on a move.</span></div>
-        <div class="brief-line controller-line" data-level="1"><b>Fresh controller</b><span>Pins v1 · briefs a fresh Sol reviewer · keeps the ledger</span></div>
+        <div class="brief-line reviewer-line" data-level="1"><b>Fresh reviewer</b><span>Sol, read-only · checks v1 · a script keeps the ledger</span></div>
       </div>
     </div>`,
   clean: `
@@ -713,7 +695,7 @@ const visuals = {
         <h2>CLEAN</h2>
         <div class="gate-row gate-open"><b>Clean</b><span>Push and PR allowed <i>→</i> human reviewer</span></div>
         <div class="gate-row gate-blocked"><b>Not clean</b><span>A hook blocks any push or PR</span></div>
-        <div class="gate-row gate-polish"><b>Polish</b><span>The final reviewer fixes Minor and Nit. The receipt carries over.</span></div>
+        <div class="gate-row gate-polish"><b>Polish</b><span>Minor and Nit don’t block. The human reviewer still sees them.</span></div>
       </section>
     </div>`,
   fit: `
@@ -727,7 +709,7 @@ const visuals = {
       <div class="setup-file"><h2>CLAUDE.md</h2><span>Claude and Codex · excerpt</span></div>
       <p class="setup-rule" data-level="0">On a ticket the main thread is the orchestrator, and Opus builder children write the code.</p>
       <p class="setup-rule" data-level="1">Codex investigates, reviews and verifies in its own context and hands back compact evidence.</p>
-      <p class="setup-rule" data-level="2">Review rounds: a fresh Opus controller child per round runs the review-loop skill and starts one fresh read-only Codex reviewer.</p>
+      <p class="setup-rule" data-level="2">Review rounds: <code>pipeline.py</code> starts one fresh read-only Codex reviewer per round and records its verdict.</p>
       <div class="setup-hook"><span class="setup-hook-label">settings.json · PreToolUse hooks · enforced</span>
         <p>review brief → blocked until <code>ticket.py ready</code> passes</p>
         <p><code>git push</code>, <code>gh pr create</code> → blocked without a <b>CLEAN</b> receipt</p>
@@ -785,7 +767,7 @@ const visuals = {
         <span class="payoff-mark"><span class="payoff-num">04</span><svg class="payoff-check" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11"/><path d="M7 12.5l3.2 3.2L17 9"/></svg></span>
         <div class="payoff-want"><p>Stop carrying review findings</p><span class="payoff-before">Me, relaying every round</span></div>
         <span class="payoff-link" aria-hidden="true"><i></i></span>
-        <div class="payoff-tile"><span class="visual-kicker">Review rounds</span><h3>Controller, delta, final</h3><p>Without me in the middle</p></div>
+        <div class="payoff-tile"><span class="visual-kicker">Review rounds</span><h3>Full, repair, final</h3><p>Without me in the middle</p></div>
       </div>
     </div>`
 };
@@ -802,7 +784,7 @@ $('deck').innerHTML = `
     <div class="stage">
       <div id="scene-visual" class="scene-visual"></div>
       <svg id="simulation" viewBox="0 0 1120 400" role="img" aria-labelledby="world-title">
-        <title id="world-title">A code change moves along the orchestrator’s thread. Investigator, builder, decision, review round and human review packets travel out and back.</title>
+        <title id="world-title">A code change moves along the orchestrator’s thread. Planner, builder, decision, review round and human review packets travel out and back.</title>
         <defs>
           <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
             <circle cx="2" cy="2" r="1" fill="currentColor" opacity=".11"/>

@@ -425,7 +425,7 @@ function doctor() {
   }
 
   const [base, local] = ['roles.toml', 'roles.local.toml'].map((f) => join(ROOT, 'bin', f)).map((p) => (existsSync(p) ? readToml(p) : {}));
-  const roleAgents = new Set(['orchestrator', 'planner', 'investigator', 'builder', 'reviewer']
+  const roleAgents = new Set(['orchestrator', 'planner', 'builder', 'reviewer']
     .map((role) => local[role]?.agent ?? base[role]?.agent).filter(Boolean));
   for (const name of roleAgents) {
     report(onPath(name === 'antigravity' ? 'agy' : name), `${name} on PATH (roles.toml uses it)`, 'install it, or change the role in roles.local.toml');

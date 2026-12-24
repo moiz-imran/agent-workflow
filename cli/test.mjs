@@ -86,7 +86,7 @@ test('init installs once, keeps existing config, and the installed scripts run',
   const agy = JSON.parse(h.read('.gemini/config/hooks.json'));
   assert.ok(agy.other && agy['workflow-gates']);
   assert.match(h.read('.claude/CLAUDE.md'), /^# Mine\n\n<!-- ratified:start[\s\S]*end -->\n$/);
-  assert.match(h.read('.codex/AGENTS.md'), /Investigators and reviewers/);
+  assert.match(h.read('.codex/AGENTS.md'), /Planners and reviewers/);
   assert.ok(existsSync(h.path('.agents/skills/review-loop/SKILL.md')));
   assert.ok(!existsSync(h.path('.codex/skills')));
   assert.equal(readdirSync(h.path('.claude')).filter((f) => f.includes('.bak-')).length, 2);
