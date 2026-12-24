@@ -56,4 +56,5 @@ jobs:
           registry-url: https://registry.npmjs.org
           package-manager-cache: false
       - run: npm test
-      - run: npm publish
+      # The trusted publisher allows staging only. The version goes live after the maintainer approves it on npm with 2FA.
+      - run: npm stage publish
