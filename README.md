@@ -6,7 +6,7 @@ How I run ticket work with AI agents: an orchestrator that decides, builders tha
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/moiz-imran/ratified/badge)](https://scorecard.dev/viewer/?uri=github.com/moiz-imran/ratified)
 
-[![The workflow: orchestrator, investigator, builder, review round, self review and gates](stack/stack.gif)](https://moiz-imran.github.io/ratified/stack/)
+[![The workflow: orchestrator, planner, builder, review round, self review and gates](stack/stack.gif)](https://moiz-imran.github.io/ratified/stack/)
 
 It isn't a framework. It's a playbook, a few skills, standards files, templates and some standard-library Python scripts wired in as hooks.
 
@@ -17,13 +17,13 @@ The workflow names roles, not models. [`bin/roles.toml`](bin/roles.toml) says wh
 | Role | My default | Does |
 |---|---|---|
 | **Orchestrator** | Claude Opus, the thread you talk to | Owns `decisions.md`, every question to you, the gates and the dispatching. Doesn't explore product code, and writes only small repairs. |
-| **Investigator** | Codex, read-only | Maps the code before anyone designs: `path:line` evidence, every writer and reader of the data the ticket touches, options, and the open questions (`NEEDS_DECISION`). |
+| **Planner** | Codex, read-only | Maps the code (`path:line` evidence, and every writer and reader of the data the ticket touches) and writes the spec in one pass. Returns the open questions (`NEEDS_DECISION`). |
 | **Builder** | a Claude Opus child per phase | Writes the code for one phase and makes every repair in it. Never decides product questions; returns them. |
 | **Reviewer** | a fresh Codex child per round, read-only | Reviews the exact snapshot against the rubrics, standards and decisions, and returns a JSON verdict. `pipeline.py record-review` checks it and writes the ledger, `outcomes.csv` and the receipt. |
 
 - **Review is independent.** Give the reviewer a different model from the builder, so it doesn't share the builder's blind spots.
 - **Decisions** are numbered (`D1`, `D2`…) and keep their history, so every agent works from the same answers. Cutting scope needs your explicit approval.
-- **Review is a loop.** Findings (`F1`…) go back to the builder, a delta review checks each repair, and a final full review on the final snapshot decides `CLEAN`.
+- **Review is a loop.** Findings (`F1`…) go back to the builder, and a final full review on the final snapshot decides `CLEAN`. A larger or repeated repair gets a delta review first, which checks only the repair.
 - **Scripts hold the line.** Checks run on the exact tree, rounds are saved with their snapshot, a review can't be sent until `ticket.py ready` passes, and `git push` / `gh pr create` are blocked until the code has a CLEAN receipt. These are PreToolUse hooks in both Claude Code and Codex, so they don't depend on the agent remembering.
 - **You read it first.** A generated review page shows the diff in reading order with the decisions and where review pushed back. A repeated human review comment becomes a new rubric rule.
 - **The orchestrator stays small.** Every turn re-reads the whole thread, so it reads results instead of files and hands anything with many tool calls to a fresh child. One orchestrator thread per ticket.
@@ -37,7 +37,7 @@ Use it when the work is big enough to justify the handoffs: real decisions, seve
 | [`ticket-workflow.md`](ticket-workflow.md) | The playbook: roles, scratch files, plan review, the review cycle, repairs and shipping. |
 | [`templates/CLAUDE.md`](templates/CLAUDE.md) | Standing instructions for the orchestrator and builders: ownership and how to delegate. |
 | [`templates/AGENTS.md`](templates/AGENTS.md) | Standing instructions for investigators and reviewers. |
-| [`skills/review-loop/`](skills/review-loop/SKILL.md) | The review cycle: full review, delta reviews, final review, and the verdict `pipeline.py record-review` records. |
+| [`skills/review-loop/`](skills/review-loop/SKILL.md) | The review cycle: full review, delta reviews of larger repairs, final review, and the verdict `pipeline.py record-review` records. |
 | [`skills/be-review/`](skills/be-review/SKILL.md), [`skills/fe-review/`](skills/fe-review/SKILL.md) | Backend and frontend rubrics, for internal rounds and approval-gated PR reviews. |
 | [`skills/review-rubric/`](skills/review-rubric/SKILL.md) | A generic quality rubric, used when no client add-on names one. |
 | [`standards/`](standards/) | Baseline backend and frontend standards. A repo's own docs and a client's rules win over them. |
@@ -147,11 +147,11 @@ Use this route to work from a Git checkout. `ratified` refuses to write into one
 
 Ask your orchestrator for something real in a gated repo, for example: *"ABC-12: moving a document shouldn't lose its followers. Investigate first, then fix it."* Then watch for:
 
-1. An investigation brief that says read-only, and `/tmp/ABC-12/map.md` ending with `NEEDS_DECISION`.
+1. A planner brief that says read-only, then `map.md` and `spec.md` in `/tmp/ABC-12/`, with any open questions marked `NEEDS_DECISION`.
 2. The orchestrator asking you, or recording, `D1` in `decisions.md`, and a plan review before coding.
 3. A builder child writing the code, and `checks.py` passing on that tree.
 4. `ticket.py ready` returning `READY`, then a reviewer and its verdict, recorded by `pipeline.py record-review` in the ledger with a status.
-5. Findings going back to the builder, delta reviews, and a final full review returning `CLEAN`.
+5. Findings going back to the builder, a delta review if a repair is large, and a final full review returning `CLEAN`.
 6. `git push` refused until then; `review-gate.py guide --ticket ABC-12` opening the review page.
 
 ## What the gates do and don't do
