@@ -12,7 +12,7 @@
  * and outcomes are not in the package, so they are never touched.
  */
 import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   constants, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync,
   renameSync, rmSync, rmdirSync, statSync, writeFileSync,
@@ -32,6 +32,7 @@ const PAYLOAD = ['bin', 'skills', 'templates', 'standards', 'docs', 'adapters', 
 const GATE = '.ratified/bin/review-gate.py';
 // Setups made by hand before this package used ~/agent-workflow. Their settings are the user's to move.
 const OLD_ROOT = '~/agent-workflow/';
+const namesOldRoot = (text) => ['~', '$HOME', '${HOME}', HOME].some((home) => text.includes(`${home}/agent-workflow/`));
 const OLD_GATE = 'agent-workflow/bin/review-gate.py';
 const BLOCK = /<!-- ratified:start[^>]*-->[\s\S]*?<!-- ratified:end -->/;
 
@@ -58,6 +59,22 @@ function readJson(path) {
   }
   if (data === null || typeof data !== 'object' || Array.isArray(data)) throw new Stop(`${show(path)} is not a JSON object`);
   return data;
+}
+
+/** The install record. `pending` is there only when the last run stopped halfway: the hashes it meant to write. */
+function readRecord() {
+  if (!existsSync(RECORD)) return { hashes: {} };
+  const record = readJson(RECORD);
+  const isHashes = (h) => h !== null && typeof h === 'object' && !Array.isArray(h) && Object.values(h).every((v) => typeof v === 'string');
+  if (!isHashes(record.hashes) || !isHashes(record.pending ?? {}) || !['string', 'undefined'].includes(typeof record.version)) {
+    throw new Stop(`${show(RECORD)} is damaged. Move it away and run \`npx ratified init\``);
+  }
+  for (const [path, next] of Object.entries(record.pending ?? {})) {
+    if (!existsSync(path)) continue;
+    const data = readFileSync(path);
+    if ([data, data.toString().match(BLOCK)?.[0] ?? ''].some((d) => hash(d) === next)) record.hashes[path] = next;
+  }
+  return record;
 }
 
 function readToml(path) {
@@ -107,9 +124,16 @@ const hasGate = (agent, data, gate = GATE) => hookGroups(agent, data)
   .flatMap((group) => group?.PreToolUse ?? [])
   .some((entry) => (entry.hooks ?? []).some((h) => h.command?.includes(gate)));
 
+/** Claude Code has one switch that turns every hook off. */
+const hooksOff = (agent, data) => agent.bin === 'claude' && data.disableAllHooks === true;
+
 function withGate(agent, data) {
   const ours = readJson(join(PKG, 'templates', agent.hookTemplate));
-  if (agent.bin === 'agy') return { ...data, ...ours };
+  if (agent.bin === 'agy') {
+    const [[name, group]] = Object.entries(ours);
+    const mine = data[name] ?? {};
+    return { ...data, [name]: { ...group, ...mine, PreToolUse: [...(mine.PreToolUse ?? []), ...group.PreToolUse] } };
+  }
   const hooks = data.hooks ?? {};
   return { ...data, hooks: { ...hooks, PreToolUse: [...(hooks.PreToolUse ?? []), ...ours.hooks.PreToolUse] } };
 }
@@ -172,9 +196,16 @@ function plan(record, force) {
 
   // Files an earlier version installed that this one no longer has.
   for (const [path, recorded] of Object.entries(record.hashes)) {
-    if (wanted.has(path) || !roots.some((root) => path.startsWith(root + sep))) continue;
+    const root = roots.find((r) => path.startsWith(r + sep));
+    if (wanted.has(path) || !root) continue;
     delete hashes[path];
     if (!existsSync(path)) continue;
+    let link = path;
+    while (link !== root && !isLink(link)) link = dirname(link);
+    if (link !== root) { // the user moved it elsewhere, so the file behind the link is theirs
+      notes.push(`${show(path)}: no longer part of the workflow, kept because ${show(link)} is a symlink`);
+      continue;
+    }
     if (hash(readFileSync(path)) === recorded) ops.push({ verb: 'remove', path });
     else notes.push(`${show(path)}: no longer part of the workflow, kept because you edited it`);
   }
@@ -183,10 +214,11 @@ function plan(record, force) {
     const path = agent.instructions;
     const text = existsSync(path) ? readFileSync(path, 'utf8') : '';
     const block = instructionBlock(agent.template);
-    const old = text.match(BLOCK)?.[0];
-    if (!old && text.includes('<!-- ratified:start')) {
-      attention.push(`${show(path)}: the ratified block has no end marker, left as it is`);
-    } else if (!old && text.includes(OLD_ROOT)) {
+    const markers = [...text.matchAll(/<!-- ratified:(start|end)/g)].map((m) => m[1]).join();
+    const old = markers === 'start,end' ? text.match(BLOCK)?.[0] : undefined;
+    if (!old && markers) {
+      attention.push(`${show(path)}: needs exactly one ratified:start and one ratified:end marker, left as it is`);
+    } else if (!old && namesOldRoot(text)) {
       attention.push(`${show(path)}: names the old folder ${OLD_ROOT}, left as it is. Change those paths to ~/.ratified/`);
     } else if (!old && /\.ratified|agent-workflow/.test(text)) {
       notes.push(`${show(path)}: already mentions this workflow, left as it is. Compare it with ~/.ratified/templates/${agent.template}`);
@@ -203,6 +235,7 @@ function plan(record, force) {
     try {
       const text = existsSync(agent.hooks) ? readFileSync(agent.hooks, 'utf8') : '';
       const data = text ? readJson(agent.hooks) : {};
+      if (hooksOff(agent, data)) attention.push(`${show(agent.hooks)}: disableAllHooks is true, so the gate does not run`);
       if (hasGate(agent, data)) continue;
       if (hasGate(agent, data, OLD_GATE)) { // a second hook would run the gate twice
         attention.push(`${show(agent.hooks)}: runs the gate from ${OLD_ROOT}, left as it is. Change that path to ~/.ratified/`);
@@ -239,9 +272,14 @@ function write({ path, data, mode, backup }, stamp) {
   mkdirSync(dirname(path), { recursive: true });
   const target = existsSync(path) ? realpathSync(path) : path; // keep a dotfiles symlink in place
   if (backup) copyFileSync(target, `${target}.bak-${stamp}`, constants.COPYFILE_EXCL);
-  const temp = `${target}.ratified-tmp`;
-  writeFileSync(temp, data, { mode: mode ?? (existsSync(target) ? statSync(target).mode : 0o644) });
-  renameSync(temp, target);
+  const temp = `${target}.${randomUUID()}.tmp`;
+  try {
+    writeFileSync(temp, data, { flag: 'wx', mode: mode ?? (existsSync(target) ? statSync(target).mode : 0o644) });
+    renameSync(temp, target);
+  } catch (e) {
+    rmSync(temp, { force: true });
+    throw e;
+  }
 }
 
 function apply(ops) {
@@ -261,7 +299,7 @@ function sync(command, { host: wantedHost, force, 'dry-run': dryRun }) {
   requirePython();
   if (isCheckout()) throw new Stop('~/.ratified is a Git checkout. Update it with git pull, or move it away and run this again');
   if (command === 'update' && !existsSync(RECORD)) throw new Stop('nothing to update: run `npx ratified init` first');
-  const record = { hashes: {}, ...(existsSync(RECORD) ? readJson(RECORD) : {}) };
+  const record = readRecord();
   if (record.version && newer(record.version, VERSION) && !force) {
     throw new Stop(`version ${record.version} is installed and this is ${VERSION}. Run \`npx ratified@latest ${command}\``);
   }
@@ -271,8 +309,11 @@ function sync(command, { host: wantedHost, force, 'dry-run': dryRun }) {
   if (host.op) ops.push(host.op);
 
   if (!dryRun) {
+    const save = (data) => write({ path: RECORD, data: `${JSON.stringify(data, null, 2)}\n` });
+    // If this run stops halfway, the next one must know which files are ours and not the user's edits.
+    if (ops.length) save({ version: record.version, hashes: record.hashes, pending: hashes });
     apply(ops);
-    write({ path: RECORD, data: `${JSON.stringify({ version: VERSION, hashes }, null, 2)}\n` });
+    save({ version: VERSION, hashes });
   }
 
   const quiet = (op) => !dryRun && op.data instanceof Buffer && op.verb !== 'replace';
@@ -313,14 +354,17 @@ function doctor() {
   report(true, `python3 ${requirePython()}`);
   report(onPath('git'), 'git on PATH');
 
+  const agents = findAgents();
   if (isCheckout()) report(true, '~/.ratified is a Git checkout');
   else if (!existsSync(RECORD)) {
     report(false, '~/.ratified is not installed', 'run `npx ratified init`');
     return 1;
   } else {
-    const { version, hashes } = readJson(RECORD);
-    const missing = Object.keys(hashes).filter((path) => !existsSync(path));
-    report(true, `ratified ${version} installed`);
+    const { version, hashes, pending } = readRecord();
+    // Files of an agent that is gone, or whose config folder moved, are not missing.
+    const roots = [ROOT, ...agents.flatMap((a) => [a.skills, a.instructions])];
+    const missing = Object.keys(hashes).filter((path) => !existsSync(path) && roots.some((r) => path === r || path.startsWith(r + sep)));
+    report(!pending, pending ? 'the last install or update stopped halfway' : `ratified ${version} installed`, 'run `npx ratified@latest init`');
     report(!missing.length, 'installed files present', `run \`npx ratified update\` to restore ${missing.map(show).join(', ')}`);
   }
 
@@ -332,14 +376,15 @@ function doctor() {
   const host = planHost();
   if (host.install.check) report(run('sh', ['-c', host.install.check]).status === 0, `host ${host.name}`, `\`${host.install.check}\` failed`);
 
-  const agents = findAgents();
   for (const agent of agents) {
-    const hooked = existsSync(agent.hooks) && hasGate(agent, readJson(agent.hooks));
+    const config = existsSync(agent.hooks) ? readJson(agent.hooks) : {};
+    const hooked = hasGate(agent, config);
     report(hooked, `${agent.name}: hook in ${show(agent.hooks)}`, 'run `npx ratified init`');
+    if (hooksOff(agent, config)) report(false, `${agent.name}: hooks are on`, `remove disableAllHooks from ${show(agent.hooks)}`);
     if (hooked && agent.bin === 'codex') console.log('     Codex runs it only after you trust it. This cannot be checked here: look in /hooks');
     report(linkedSkills(agent) || existsSync(join(agent.skills, 'review-loop', 'SKILL.md')), `${agent.name}: skills`, 'run `npx ratified init`');
     const text = existsSync(agent.instructions) ? readFileSync(agent.instructions, 'utf8') : '';
-    const told = /\.ratified|ratified:start|agent-workflow/.test(text) && !text.includes(OLD_ROOT);
+    const told = /\.ratified|ratified:start|agent-workflow/.test(text) && !namesOldRoot(text);
     report(told, `${agent.name}: instructions in ${show(agent.instructions)}`, 'run `npx ratified init`');
   }
 

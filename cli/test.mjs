@@ -158,6 +158,8 @@ test('a hook and instructions that use the old ~/agent-workflow folder are repor
   assert.match(out, /CHECK +~\/\.claude\/CLAUDE\.md: names the old folder/);
   assert.equal(h.read('.claude/settings.json'), hooks);
   assert.equal(h.read('.claude/CLAUDE.md'), 'Read ~/agent-workflow/delegation.md.\n');
+  h.write('.claude/CLAUDE.md', `Read ${h.dir}/agent-workflow/delegation.md.\n`);
+  assert.match(h.cli('init').out, /CHECK +~\/\.claude\/CLAUDE\.md: names the old folder/);
   assert.match(h.cli('doctor').out, /FAIL Claude Code: hook[^\n]*\n(.*\n)?FAIL Claude Code: instructions/);
 });
 
@@ -168,12 +170,90 @@ test('config that cannot be changed safely is reported and kept', () => {
   const { status, out } = h.cli('init');
   assert.equal(status, 1, out);
   assert.match(out, /settings\.json: could not add the hook/);
-  assert.match(out, /no end marker/);
+  assert.match(out, /needs exactly one ratified:start/);
   assert.equal(h.read('.claude/settings.json'), '{ // comment\n}');
   assert.equal(JSON.parse(h.read('.codex/hooks.json')).hooks.PreToolUse.length, 1);
   h.write('.claude/settings.json', '[]');
   assert.match(h.cli('init').out, /not a JSON object/);
   assert.equal(h.read('.claude/settings.json'), '[]');
+});
+
+test('a stray marker never lets --force remove the text around it', () => {
+  const h = home();
+  h.cli('init');
+  const text = `<!-- ratified:start -->\nPERSONAL\n${h.read('.claude/CLAUDE.md')}`;
+  h.write('.claude/CLAUDE.md', text);
+  assert.match(h.cli('init --force').out, /CHECK +~\/\.claude\/CLAUDE\.md: needs exactly one/);
+  assert.equal(h.read('.claude/CLAUDE.md'), text);
+});
+
+test('init never writes over a file that is not its own', () => {
+  const h = home('.gemini/config');
+  h.write('.claude/CLAUDE.md.ratified-tmp', 'personal\n');
+  h.write('.gemini/config/hooks.json', JSON.stringify({ 'workflow-gates': {
+    Stop: [{ hooks: [{ command: 'my stop' }] }], PreToolUse: [{ hooks: [{ command: 'my check' }] }] } }));
+  assert.equal(h.cli('init').status, 0);
+  assert.equal(h.read('.claude/CLAUDE.md.ratified-tmp'), 'personal\n');
+  assert.deepEqual(h.tree().filter((f) => f.endsWith('.tmp')), []);
+  const group = JSON.parse(h.read('.gemini/config/hooks.json'))['workflow-gates'];
+  assert.equal(group.Stop[0].hooks[0].command, 'my stop');
+  assert.equal(group.PreToolUse[0].hooks[0].command, 'my check');
+  assert.ok(group.PreToolUse[1].hooks[0].command.includes(GATE));
+});
+
+test('a dropped skill is not deleted through a symlink', () => {
+  const h = home();
+  h.cli('init');
+  h.write('dotfiles/review-rubric/SKILL.md', h.read('.claude/skills/review-rubric/SKILL.md'));
+  rmSync(h.path('.claude/skills/review-rubric'), { recursive: true });
+  symlinkSync(h.path('dotfiles/review-rubric'), h.path('.claude/skills/review-rubric'));
+  const next = release('9.1.0', (dir) => rmSync(join(dir, 'skills/review-rubric'), { recursive: true }));
+  assert.match(h.cli('update', next).out, /review-rubric is a symlink/);
+  assert.ok(existsSync(h.path('dotfiles/review-rubric/SKILL.md')));
+  assert.ok(!existsSync(h.path('.agents/skills/review-rubric')));
+});
+
+test('an update that stopped halfway is finished by a newer version', () => {
+  const h = home();
+  h.cli('init');
+  const edit = (dir) => { for (const f of ['bin/checks.toml', 'templates/CLAUDE.md']) appendFileSync(join(dir, f), `# ${dir}\n`); };
+  const [first, second] = [release('9.2.0', edit), release('9.3.0', edit)];
+  rmSync(h.path('.codex/hooks.json')); // so the run has a hook to add, and stops there
+  const broken = join(first, 'cli/index.mjs');
+  writeFileSync(broken, readFileSync(broken, 'utf8').replace('for (const op of ops) {', "for (const op of ops) {\n    if (op.agent) throw new Error('stopped');"));
+  assert.match(h.cli('update', first).out, /stopped/);
+  assert.match(h.cli('doctor').out, /FAIL the last install or update stopped halfway/);
+  const { status, out } = h.cli('update', second);
+  assert.equal(status, 0, out);
+  assert.ok(h.read('.ratified/bin/checks.toml').endsWith(`# ${second}\n`));
+  assert.ok(h.read('.claude/CLAUDE.md').includes(`# ${second}\n`));
+  assert.equal(JSON.parse(h.read('.ratified/.install.json')).pending, undefined);
+});
+
+test('a damaged install record is reported without a stack trace', () => {
+  const h = home();
+  h.cli('init');
+  h.write('.ratified/.install.json', '{"version": "0.0.1", "hashes": null}');
+  for (const command of ['update', 'doctor']) {
+    const { status, out } = h.cli(command);
+    assert.equal(status, 1);
+    assert.match(out, /ratified: ~\/\.ratified\/\.install\.json is damaged/);
+  }
+});
+
+test('doctor fails when hooks are off, and ignores the files of an agent that is gone', () => {
+  const h = home();
+  h.write('.claude/settings.json', '{"disableAllHooks": true}');
+  h.env.CODEX_HOME = h.path('old-codex');
+  mkdirSync(h.env.CODEX_HOME);
+  assert.match(h.cli('init').out, /CHECK +~\/\.claude\/settings\.json: disableAllHooks is true/);
+  assert.equal(JSON.parse(h.read('.claude/settings.json')).disableAllHooks, true);
+  rmSync(h.env.CODEX_HOME, { recursive: true });
+  delete h.env.CODEX_HOME;
+  const { status, out } = h.cli('doctor');
+  assert.equal(status, 1);
+  assert.match(out, /FAIL Claude Code: hooks are on: remove disableAllHooks/);
+  assert.match(out, /ok +installed files present/);
 });
 
 test('a Git checkout is refused, also through a symlink', () => {
