@@ -175,6 +175,7 @@ ratified is the only tool here that blocks `git push` and `gh pr create` until a
 | [codex-review-loop](https://github.com/dheerg/codex-review-loop) |  | ✓ |  | ✓ | ✓ |
 | [claude-review-loop](https://github.com/hamelsmu/claude-review-loop) |  |  | ✓ | Codex only |  |
 | [CrossCheck](https://github.com/sburl/CrossCheck) |  |  |  | ✓ | ✓ |
+| [OpenHands](https://github.com/OpenHands/OpenHands) |  |  |  | ✓ |  |
 | [Superpowers](https://github.com/obra/superpowers) |  |  |  |  |  |
 
 A blank cell means that tool's own docs don't describe it, not that it can't be done.
