@@ -1,0 +1,74 @@
+name: Pages
+
+# Builds GitHub Pages from main: the same Jekyll build the branch deploy runs (README, deck/, stack/),
+# plus the architecture docs site from architecture/ at /architecture/.
+# Needs Settings > Pages > Source set to "GitHub Actions". Until then the deploy job fails.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - "architecture/**"
+      - "deck/**"
+      - "stack/**"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0  # the docs cite code at a pinned commit, so the check needs the history
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: moiz-imran/fieldkit
+          ref: 2f74fb47509dfff8b0b95c11f62a9b9cc52bb163  # the archdocs skill that writes and checks the docs
+          path: .fieldkit
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.11"
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d  # v6.0.0
+        if: github.event_name != 'pull_request'
+      - name: Build the pages the branch deploy builds today
+        uses: actions/jekyll-build-pages@44a6e6beabd48582f863aeeb6cb2151cc1716697  # v1.0.13
+        with:
+          source: ./
+          destination: ./_site
+      - name: Check and build the architecture docs
+        if: hashFiles('architecture/archdocs.json') != ''
+        run: |
+          python3 -I .fieldkit/skills/archdocs/scripts/archdocs.py check --dir architecture
+          python3 -I .fieldkit/skills/archdocs/scripts/archdocs.py build --dir architecture
+          # jekyll-build-pages writes _site as root, and it also rendered architecture/*.md as plain pages
+          sudo rm -rf _site/architecture
+          sudo cp -R architecture/site _site/architecture
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf  # v5.0.1
+        if: github.event_name != 'pull_request'
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346  # v5.0.1
