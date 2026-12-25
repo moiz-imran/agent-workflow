@@ -162,6 +162,25 @@ Ask your orchestrator for something real in a gated repo, for example: *"ABC-12:
 - Receipts are local files under `/tmp/agent-review-receipts`. The gates keep agents honest about the process; they don't prove the review was good, and they aren't tamper-proof.
 - Each gate has an override that's logged: `REVIEW_GATE_SKIP="<reason>"` for a push, `PYTEST_GATE_SKIP="<reason>"` for a full test run, and a `Gate skip: <reason>` line in a review brief. The instructions say to use them only when you've approved.
 
+## How it compares
+
+ratified is the only tool here that blocks `git push` and `gh pr create` until a reviewer has passed the exact code being pushed. Each row comes from that project's own docs as of Dec 2026.
+
+| Tool | Blocks push and PR | Tied to the exact code | Enforced by a hook or script | Any reviewer model | Repair loop |
+|---|---|---|---|---|---|
+| **ratified** | ✓ | ✓ | ✓ | ✓ | ✓ |
+| [AWS AI-DLC](https://github.com/awslabs/aidlc-workflows) |  | ✓ | ✓ |  | ✓ (2 rounds, then you decide) |
+| [BMAD Method](https://github.com/bmad-code-org/BMAD-METHOD) with [bmad-loop](https://github.com/bmad-code-org/bmad-loop) |  |  | ✓ | ✓ | ✓ (3 rounds) |
+| [cc-sdd](https://github.com/gotalab/cc-sdd) |  |  |  |  | ✓ |
+| [codex-review-loop](https://github.com/dheerg/codex-review-loop) |  | ✓ |  | ✓ | ✓ |
+| [claude-review-loop](https://github.com/hamelsmu/claude-review-loop) |  |  | ✓ | Codex only |  |
+| [CrossCheck](https://github.com/sburl/CrossCheck) |  |  |  | ✓ | ✓ |
+| [Superpowers](https://github.com/obra/superpowers) |  |  |  |  |  |
+
+A blank cell means that tool's own docs don't describe it, not that it can't be done.
+
+Several tools run a second reviewer, and a few tie its verdict to the code it saw. ratified puts that verdict on the push itself, as a PreToolUse hook in Claude Code, Codex and Antigravity, so the agent can't skip it. The hook only catches the literal commands, and [What the gates do and don't do](#what-the-gates-do-and-dont-do) lists what it misses.
+
 ## Keep private things private
 
 Ticket folders, evidence archives, client add-ons with real names, and `outcomes.csv` stay on your machine. Put private config overrides in `bin/gates.local.toml`, `bin/checks.local.toml`, and `bin/roles.local.toml`. The `.gitignore` file excludes those overrides, runtime state, and `clients/*` except `clients/example/`.
