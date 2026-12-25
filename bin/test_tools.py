@@ -116,6 +116,22 @@ def main():
     spec = importlib.util.spec_from_file_location("checks", BIN / "checks.py")
     checks_mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(checks_mod)
+    # default_branch: origin/HEAD when it points at a branch that exists, else origin/main, else origin/master.
+    db = Path(tempfile.mkdtemp())
+    sh("git", "init", "-q", cwd=db)
+    (db / "f").write_text("1\n")
+    db_head = commit(db, "first")
+    assert checks_mod.default_branch(db) == "origin/main"  # nothing to read: the old default
+    sh("git", "update-ref", "refs/remotes/origin/master", db_head, cwd=db)
+    assert checks_mod.default_branch(db) == "origin/master"
+    sh("git", "update-ref", "refs/remotes/origin/main", db_head, cwd=db)
+    assert checks_mod.default_branch(db) == "origin/main"
+    sh("git", "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/develop", cwd=db)
+    assert checks_mod.default_branch(db) == "origin/main"  # origin/HEAD points at a branch that is gone
+    sh("git", "update-ref", "refs/remotes/origin/develop", db_head, cwd=db)
+    assert checks_mod.default_branch(db) == "origin/develop"
+    assert checks_mod.changed_files(db, None, python_only=False) == []  # merge-base with origin/develop
+    shutil.rmtree(db)
     sel = Path(tempfile.mkdtemp())
     for f, body in {"tests/unit/api/test_routes.py": "from pkg.util import X\n", "tests/unit/test_other.py": "",
                     "src/pkg/util.py": "X = 1\n"}.items():
@@ -224,6 +240,13 @@ def main():
     out = tool("corpus-diff.py", "--func", "match:classify", "--corpus", str(corpus), "--a", base, cwd=repo, ok=False)
     assert out.returncode == 1 and "1 of 3 inputs changed" in out.stdout, out.stdout
     assert '| 1 | " 7" | "word" | "num" |' in out.stdout, out.stdout
+    # Without --a, the base is the merge-base with the origin's default branch, read from origin/HEAD.
+    sh("git", "update-ref", "refs/remotes/origin/develop", base, cwd=repo)
+    sh("git", "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/develop", cwd=repo)
+    out = tool("corpus-diff.py", "--func", "match:classify", "--corpus", str(corpus), cwd=repo, ok=False)
+    assert out.returncode == 1 and f"1 of 3 inputs changed ({base[:12]} -> " in out.stdout, out.stdout
+    sh("git", "symbolic-ref", "--delete", "refs/remotes/origin/HEAD", cwd=repo)
+    sh("git", "update-ref", "-d", "refs/remotes/origin/develop", cwd=repo)
 
     # raises.py: raise, swallowed handler and status code all show up.
     out = tool("raises.py", str(repo / "client.py"), cwd=repo).stdout

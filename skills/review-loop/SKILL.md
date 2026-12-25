@@ -53,7 +53,7 @@ Read the selected skill and required dependencies. Preserve all applicable quali
 
    List every changed path once, in reading order (core logic first, tests and mechanical churn under `skim`). Use `line` numbers from the final snapshot.
 
-7. **No post-CLEAN polish carryover.** Minor and Nit findings left by a `CLEAN` round stay visible in `review-guide.json` for the human reviewer. Any edit made after `CLEAN` invalidates the receipt and requires a fresh full review; `review-gate.py` never carries over a `CLEAN` receipt across post-CLEAN edits.
+7. **Post-CLEAN edits.** Minor and Nit findings left by a `CLEAN` round stay visible in `review-guide.json` for the human reviewer. A substantive edit after `CLEAN` invalidates the receipt and needs a fresh full review. Only a trivial delta keeps `CLEAN` (`ticket-workflow.md`, Accepting and shipping): edits to existing files only, that are Python formatting, comments, docstrings, import order or undecorated return and local annotations; JS/TS whitespace and comments outside strings, regexes and template text (not `.jsx`/`.tsx`); comment-only edits in other supported files; or up to 15 changed lines in existing test or `.md`/`.mdx`/`.rst` doc files. It also needs passing `checks.py` on the new tree and zero `round.py` integrity flags. `pipeline.py advance-slice` and the push gate measure the delta against the original reviewed tree, so trivial edits cannot chain into a larger change.
 
 ## Return one acceptance packet
 

@@ -65,6 +65,22 @@ def git(cwd, *a):
     return subprocess.run(["git", "-C", str(cwd), *a], capture_output=True, text=True, check=True).stdout.strip()
 
 
+def default_branch(cwd):
+    """The origin's default branch as a remote-tracking ref, such as 'origin/main' or 'origin/develop'.
+
+    Reads refs/remotes/origin/HEAD (set by `git clone`, or by `git remote set-head origin --auto`).
+    When that is missing or dangling, the first of origin/main and origin/master that exists; else 'origin/main',
+    so a repo without either fails as it did before.
+    """
+    head = subprocess.run(["git", "-C", str(cwd), "symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"],
+                          capture_output=True, text=True, check=False).stdout.strip()
+    for ref in filter(None, (head, "origin/main", "origin/master")):
+        if subprocess.run(["git", "-C", str(cwd), "rev-parse", "-q", "--verify", f"refs/remotes/{ref}^{{commit}}"],
+                          capture_output=True, check=False).returncode == 0:
+            return ref
+    return "origin/main"
+
+
 def repo_name(cwd):
     return re.sub(r"\.git$", "", git(cwd, "remote", "get-url", "origin").rstrip("/").rsplit("/", 1)[-1]).lower()
 
@@ -158,8 +174,8 @@ def summary(output):
 
 
 def changed_files(repo, base, python_only=True):
-    """Files changed since base (or the merge-base with origin/main), untracked included."""
-    base = base or git(repo, "merge-base", "origin/main", "HEAD")
+    """Files changed since base (or the merge-base with the origin's default branch), untracked included."""
+    base = base or git(repo, "merge-base", default_branch(repo), "HEAD")
     out = git(repo, "diff", "--name-only", base) + "\n" + git(repo, "ls-files", "-o", "--exclude-standard")
     if python_only:
         return sorted({f for f in out.splitlines() if f.endswith(".py")})

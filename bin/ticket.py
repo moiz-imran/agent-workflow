@@ -16,13 +16,14 @@ ready:    the gate before a review is sent. Exit 1, listing each problem, unless
           decisions.md has "Round cap <n>: Approved by user <date>" raising it to <n>.
           <repo>-failure-modes.md exists (the builder's self-check, playbook: After implementing).
           --final also needs real-run.md, or a decisions.md line starting "No real run:".
-recurring: findings raised in 3 or more rounds, and files cited by Blocking or Should-fix
-          lines in two rounds in a row. Either usually means a missing decision, not
-          missing code. status and ready warn about these since the last CLEAN round.
-          A decisions.md line "Repeat r<n>: <what the user chose>. Approved by user <date>"
-          clears rounds up to n.
+recurring: findings raised in 3 or more rounds, and files cited by Blocking or CRITICAL
+          lines in two rounds in a row. Should-fix lines and `triage:` lines don't count
+          for the file check. Either usually means a missing decision, not missing code.
+          This command reads every round; status and ready warn only since the last CLEAN
+          round. A decisions.md line "Repeat r<n>: <what the user chose>. Approved by user
+          <date>" clears rounds up to n.
 
-shortcut: ledgers are free text. Findings are lines with "**F<id> Blocking|Should-fix";
+shortcut: ledgers are free text. Findings are lines with "**F<id> Blocking|Should-fix|CRITICAL";
 a finding is closed when a later line names it with closed/resolved/fixed/withdrawn/
 superseded/verified, and every finding before the last CLEAN round is closed. Ledgers written another way are under-counted; read the ledger then.
 """
@@ -502,7 +503,7 @@ def unmarked_rows(folder):
 
 
 def recurring(folder, since_clean=True):
-    """Repeats: a finding ID raised in 3 or more rounds, or a file cited by Blocking
+    """Repeats: a finding ID raised in 3 or more rounds, or a file cited by Blocking or CRITICAL
     lines in two rounds in a row (triage lines don't count). Reviewers renumber a repeat each round, so the file catches what the ID misses."""
     d = folder / "decisions.md"
     acked = max([0, *approved_lines(d.read_text(), "Repeat r")]) if d.exists() else 0

@@ -10,7 +10,7 @@ save:   records the working-copy tree (tracked + untracked, real index untouched
         lint/type suppressions, removes tests or changes check config, and, when an earlier round exists,
         /tmp/T/<repo>-round-N.diff (previous round's tree -> tree).
         The base is --base, else the one saved earlier in /tmp/T/<repo>-base.sha,
-        else merge-base origin/main HEAD.
+        else merge-base <default> HEAD, where <default> is origin/HEAD (else origin/main, else origin/master).
         Refuses to save while the previous round has no row in /tmp/T/outcomes.csv, or
         while /tmp/T/checks/<repo>-result.json is missing, failed or for other code.
 verify: recomputes the tree and exits 1 if it differs from the saved round.
@@ -26,6 +26,11 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+import checks as C
 
 
 def git(cwd, *a, env=None):
@@ -149,7 +154,7 @@ def main():
     elif base_file.exists():
         base = base_file.read_text().strip()
     else:
-        base = git(repo, "merge-base", "origin/main", "HEAD").strip()
+        base = git(repo, "merge-base", C.default_branch(repo), "HEAD").strip()
     base_file.write_text(base + "\n")
     tree_file.write_text(f"{tree} base={base}\n")
     (folder / f"{name}.origin").write_text(git(repo, "remote", "get-url", "origin"))  # archive files the ticket by client
