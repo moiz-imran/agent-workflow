@@ -1,0 +1,51 @@
+{
+  "title": "ratified",
+  "services": [
+    {
+      "alias": "ratified",
+      "path": "..",
+      "url": "https://github.com/moiz-imran/ratified",
+      "ref": "origin/main",
+      "pin": "09640498341c18fc4f687815c3f9e96b4e839225"
+    }
+  ],
+  "sources": [
+    {
+      "type": "folder",
+      "label": "ratified repo docs (README, playbook, delegation, docs/, eval/README.md)",
+      "path": ".."
+    }
+  ],
+  "folders": [
+    "01-introduction-and-goals",
+    "02-architecture-constraints",
+    "03-context-and-scope",
+    "04-solution-strategy",
+    "05-building-block-view",
+    "06-runtime-view",
+    "07-deployment-view",
+    "08-crosscutting-concepts",
+    "09-architecture-decisions",
+    "10-quality-requirements",
+    "11-risks-and-technical-debt",
+    "12-glossary"
+  ],
+  "generated": {},
+  "ids": [
+    {
+      "name": "ADR",
+      "pattern": "ADR-\\d{4}"
+    },
+    {
+      "name": "Risk",
+      "pattern": "RISK-\\d{2,3}"
+    }
+  ],
+  "retired_ids": [],
+  "restricted": "",
+  "publish": {
+    "target": "none",
+    "dest": ""
+  },
+  "secret_patterns": []
+}
