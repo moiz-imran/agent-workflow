@@ -5,10 +5,10 @@ Repos are gated by gates.toml (next to this script): those matching gate_origins
 No arguments: the hook. It blocks
   - a push or PR creation unless the exact code has a CLEAN review receipt. Code that already passed
     review passes too, and is logged as `auto:` in gate-overrides.log: a commit whose change on
-    origin/main matches a receipt's (a rebase or a port), an ancestor of a branch tip with a receipt,
-    or a trivial post-CLEAN delta (Python formatting, comments, imports, and undecorated return or
-    local annotations, JS/TS whitespace and comments, comment-only edits in other supported files, or
-    up to 15 test/doc lines)
+    the origin's default branch (origin/HEAD, else origin/main) matches a receipt's (a rebase or
+    a port), an ancestor of a branch tip with a receipt, or a trivial post-CLEAN delta (Python
+    formatting, comments, imports, and undecorated return or local annotations, JS/TS whitespace
+    and comments, comment-only edits in other supported files, or up to 15 test/doc lines)
     with passing checks.py and zero integrity flags;
   - a full pytest run (no test file named): checks.py runs the tests that
     touch the change and CI runs the rest. PYTEST_GATE_SKIP="<user's reason>" overrides;
@@ -48,7 +48,7 @@ ROOT = Path.home() / ".ratified"
 SCRATCH = Path("/tmp").resolve()
 RECEIPTS = SCRATCH / "agent-review-receipts"
 sys.path.insert(0, str(HERE))
-from checks import load_toml
+from checks import default_branch, load_toml
 
 CONFIG = load_toml(HERE / "gates.toml")
 TICKET_DIR = re.compile(CONFIG.get("ticket", r"^[A-Z][A-Z0-9]+-\d+$"))
@@ -403,24 +403,25 @@ def changed_lines(text):
 def is_release_pick(cwd):
     """True when every new commit makes the same changes as a commit already on main.
 
-    shortcut: last 500 commits on origin/main; older picks need a review or a skip.
+    shortcut: last 500 commits on the default branch; older picks need a review or a skip.
     """
     def patches(*args):
         return subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True,
                               errors="replace", check=True).stdout
-    new = git(cwd, "rev-list", "HEAD", "--not", "origin/main", "--glob=refs/remotes/origin/release/*").split()
+    main = default_branch(cwd)
+    new = git(cwd, "rev-list", "HEAD", "--not", main, "--glob=refs/remotes/origin/release/*").split()
     if not new:
         return False
     on_main = {changed_lines(p) for p in patches("log", "-p", "-U0", "--no-color", "--format=%x01", "-n", "500",
-                                                 "origin/main").split("\x01")}
+                                                 main).split("\x01")}
     return all(changed_lines(patches("show", "--format=", "-U0", "--no-color", c)) in on_main for c in new)
 
 
 def patch_key(cwd, commit, tree):
-    """Hash of the change tree makes on top of origin/main, without context lines or line numbers, or None if empty.
+    """Hash of the change tree makes on top of the default branch, without context lines or line numbers, or None if empty.
 
     shortcut: the same patch on a moved main can still conflict in meaning with main's new code."""
-    base = git(cwd, "merge-base", commit, "origin/main")
+    base = git(cwd, "merge-base", commit, default_branch(cwd))
     text = subprocess.run(["git", "-C", str(cwd), "diff", "-U0", "--no-color", base, tree], capture_output=True,
                           text=True, errors="replace", check=True).stdout
     lines = changed_lines(text)
@@ -471,11 +472,12 @@ def already_reviewed(cwd, ref, origin):
 
 def on_release(cwd):
     """True when HEAD is built on a release branch's own commits: a release pick, or a branch stacked on one."""
+    main = default_branch(cwd)
     for ref in git(cwd, "for-each-ref", "--format=%(refname)", "refs/remotes/origin/release/").split():
         base = subprocess.run(["git", "-C", str(cwd), "merge-base", "HEAD", ref],
                               check=False, capture_output=True, text=True)
         if base.returncode == 0 and subprocess.run(["git", "-C", str(cwd), "merge-base", "--is-ancestor",
-                                                    base.stdout.strip(), "origin/main"], check=False).returncode == 1:
+                                                    base.stdout.strip(), main], check=False).returncode == 1:
             return True
     return False
 
@@ -589,7 +591,7 @@ def receipt(ticket, scope="ticket"):
     origin = git(os.getcwd(), "remote", "get-url", "origin")
     try:  # lets a rebase or a port of this exact change pass the push gate later
         patch = patch_key(os.getcwd(), "HEAD", tree)
-    except subprocess.CalledProcessError:  # no origin/main
+    except subprocess.CalledProcessError:  # no default branch on the origin
         patch = None
     RECEIPTS.mkdir(exist_ok=True)
     (RECEIPTS / tree).write_text(json.dumps({
@@ -644,7 +646,7 @@ def problem(cwd, skip, command, refs=("HEAD",)):
     ref, tree = missing[0]
     return (f"Review gate: {origin} {ref} tree {tree[:12]} has no CLEAN review receipt, so this exact code "
             "has not passed the review loop. Release picks pass automatically only when their changes match a "
-            "commit on origin/main, or (repos under `unreviewed_release_picks` in gates.toml) when HEAD is built on an origin release/* branch, so fetch first if this is one. Otherwise run the review on this snapshot. Only if the user explicitly "
+            "commit on the default branch, or (repos under `unreviewed_release_picks` in gates.toml) when HEAD is built on an origin release/* branch, so fetch first if this is one. Otherwise run the review on this snapshot. Only if the user explicitly "
             'approves skipping it, retry with REVIEW_GATE_SKIP="<their reason>" before the command.')
 
 
@@ -2282,6 +2284,32 @@ def selftest():
     shutil.rmtree(RECEIPTS)
     shutil.rmtree(SCRATCH)
     RECEIPTS, SCRATCH = real_receipts, real_scratch
+    shutil.rmtree(r)
+    # A default branch named develop: the rebase hash and release picks follow origin/HEAD, not origin/main.
+    r = Path(tempfile.mkdtemp())
+    g("init", "-q", "-b", "develop")
+    g("commit", "-q", "--allow-empty", "-m", "a")
+    g("update-ref", "refs/remotes/origin/develop", "HEAD")
+    g("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/develop")
+    g("checkout", "-q", "-b", "feat")
+    (r / "f.py").write_text("x = 1\n")
+    g("add", "f.py")
+    g("commit", "-q", "-m", "feat")
+    key = patch_key(r, "HEAD", git(r, "rev-parse", "HEAD^{tree}"))
+    assert key
+    g("checkout", "-q", "develop")
+    (r / "g.py").write_text("z = 3\n")
+    g("add", "g.py")
+    g("commit", "-q", "-m", "develop moves")
+    g("update-ref", "refs/remotes/origin/develop", "HEAD")
+    g("checkout", "-q", "-b", "rebased")
+    g("cherry-pick", "feat")
+    assert patch_key(r, "HEAD", git(r, "rev-parse", "HEAD^{tree}")) == key
+    g("checkout", "-q", "-b", "pick", "develop~1")
+    g("cherry-pick", "-x", "develop")  # -x: a new commit, not the same one
+    assert is_release_pick(r)
+    g("checkout", "-q", "feat")
+    assert not is_release_pick(r)
     shutil.rmtree(r)
     # archive: files by the recorded origin, else where the ticket was archived before, else unsorted.
     SCRATCH, scratch = ROOT / "tmp", SCRATCH

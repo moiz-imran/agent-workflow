@@ -157,7 +157,7 @@ Ask your orchestrator for something real in a gated repo, for example: *"ABC-12:
 ## What the gates do and don't do
 
 - They block the literal commands `git push` and `gh pr create`, full `pytest` runs (no test file named), and review briefs that name `review-loop`, in gated repos only. They follow `cd`, `git -C` and leading `VAR=value`.
-- The push gate compares the tree of the code being pushed against a CLEAN receipt for the same repository. Commit exactly what was reviewed, or the push is blocked. Two cases pass without a new review: a rebase or port whose change on `origin/main` matches a receipt's change, and an ancestor of a branch tip that has a receipt. A receipt written before this check has no recorded change, so only the second case works for it.
+- The push gate compares the tree of the code being pushed against a CLEAN receipt for the same repository. Commit exactly what was reviewed, or the push is blocked. Two cases pass without a new review: a rebase or port whose change on the default branch (`origin/HEAD`, else `origin/main` or `origin/master`) matches a receipt's change, and an ancestor of a branch tip that has a receipt. A receipt written before this check has no recorded change, so only the second case works for it.
 - They don't see a push or test run inside a script, alias, make target or another tool.
 - Receipts are local files under `/tmp/agent-review-receipts`. The gates keep agents honest about the process; they don't prove the review was good, and they aren't tamper-proof.
 - Each gate has an override that's logged: `REVIEW_GATE_SKIP="<reason>"` for a push, `PYTEST_GATE_SKIP="<reason>"` for a full test run, and a `Gate skip: <reason>` line in a review brief. The instructions say to use them only when you've approved.

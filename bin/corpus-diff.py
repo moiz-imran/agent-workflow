@@ -6,7 +6,8 @@
 
 inputs.json is a JSON list. Each item is passed as the single argument, or, when it
 is an object with "args"/"kwargs", unpacked. Coroutine functions are awaited.
---a defaults to merge-base origin/main HEAD; --b defaults to WORKTREE (the checkout
+--a defaults to merge-base <default> HEAD, where <default> is origin/HEAD (else
+origin/main, else origin/master); --b defaults to WORKTREE (the checkout
 as it is now, uncommitted edits included). Results are compared as JSON (repr for
 anything else; exceptions as {"raises": "Type: message"}).
 
@@ -22,6 +23,11 @@ import sys
 import tarfile
 import tempfile
 from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+from checks import default_branch
 
 RUNNER = r"""
 import asyncio, importlib, inspect, json, sys
@@ -85,7 +91,7 @@ def main():
     ap.add_argument("--out")
     x = ap.parse_args()
     repo = git(x.repo, "rev-parse", "--show-toplevel")
-    a_ref = x.a or git(repo, "merge-base", "origin/main", "HEAD")
+    a_ref = x.a or git(repo, "merge-base", default_branch(repo), "HEAD")
     inputs = json.loads(Path(x.corpus).read_text())
     python = venv_python(repo)
     before = results(repo, a_ref, x.func, x.corpus, python)
