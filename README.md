@@ -206,7 +206,7 @@ npm test
 
 To record the demo as a GIF, install [VHS](https://github.com/charmbracelet/vhs) and run `sh cli/record-demo.sh`. It packs this checkout, plays [`cli/demo.tape`](cli/demo.tape) and writes `stack/demo.gif`.
 
-[CONTRIBUTING.md](CONTRIBUTING.md) lists every check that CI runs. Agents that change this repo should read [`AGENTS.md`](AGENTS.md). It is not one of the templates you install.
+[CONTRIBUTING.md](CONTRIBUTING.md) lists every check that CI runs, and [TESTING.md](TESTING.md) says what each one covers and how to add a test. Agents that change this repo should read [`AGENTS.md`](AGENTS.md). It is not one of the templates you install.
 
 ## Contributing and security
 

@@ -1,4 +1,4 @@
-"""Run: python3 -I ~/.ratified/bin/test_fieldrefs.py"""
+"""Run from the repo root: python3 -I bin/test_fieldrefs.py (test files are not installed)."""
 import os
 import subprocess
 import sys

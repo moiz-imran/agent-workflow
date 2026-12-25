@@ -1,6 +1,6 @@
 """Self-check for checks.py, round.py, outcomes.py, corpus-diff.py, raises.py, ticket.py and the review-gate.py hooks.
 
-Run: python3 -I ~/.ratified/bin/test_tools.py
+Run from the repo root: python3 -I bin/test_tools.py (test files are not installed)
 """
 import json
 import os
