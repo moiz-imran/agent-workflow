@@ -25,7 +25,7 @@ python3 -B eval/run.py preflight
 npm test
 ```
 
-The `bin/` and adapter checks print `ok`. CI runs the Python checks on Python 3.11 and the newest stable Python, and `npm test` on Node 20 and 24.
+The `bin/` and adapter checks print `ok`. [TESTING.md](TESTING.md) says what each check covers, how the tests stay off your real setup, and how to add one. CI runs the Python checks on Python 3.11 and the newest stable Python, and `npm test` on Node 20 and 24.
 
 Do not run the live eval commands (`--live`). They need signed-in agents and spend subscription usage.
 
