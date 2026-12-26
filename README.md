@@ -28,7 +28,7 @@ The workflow names roles, not models. [`bin/roles.toml`](bin/roles.toml) says wh
 - **You read it first.** A generated review page shows the diff in reading order with the decisions and where review pushed back. A repeated human review comment becomes a new rubric rule.
 - **The orchestrator stays small.** Every turn re-reads the whole thread, so it reads results instead of files and hands anything with many tool calls to a fresh child. One orchestrator thread per ticket.
 
-Use it when the work is big enough to justify the handoffs: real decisions, several repos, several review rounds. Small edits don't need any of it.
+Use it when the work is big enough to justify the handoffs: real decisions, several repos, several review rounds. Small edits don't need any of it. [`docs/why-this-design.md`](docs/why-this-design.md) explains how the split follows Anthropic's [guide to multi-agent systems](https://claude.com/resources/articles/building-multi-agent-systems-when-and-how-to-use-them).
 
 ## What's here
 
@@ -49,6 +49,7 @@ Use it when the work is big enough to justify the handoffs: real decisions, seve
 | [`docs/scratch-files.md`](docs/scratch-files.md) | Each scratch file, who writes it and what it holds. |
 | [`delegation.md`](delegation.md) | The delegation rules: what each role owns, how to brief a worker, and how review rounds start. |
 | [`docs/hosts.md`](docs/hosts.md) | Running it in plain Claude Code, with T3 Code and Orca as examples of adapting it to an orchestrator app. |
+| [`docs/why-this-design.md`](docs/why-this-design.md) | Why the workflow is split the way it is, lined up with Anthropic's guide to multi-agent systems. |
 | [`adapters/orca/`](adapters/orca/README.md) | The Orca manifest and prechecks for the automations. The [Orca plugins](https://github.com/moiz-imran/ratified-orca-plugins) have their own repo: a guard that enforces `roles.toml`, a Diff Tour editor for your read and a ticket board. |
 | [`adapters/t3/`](adapters/t3/README.md) | The T3 Code manifest: the `t3 thread` lines `pipeline.py` prints for T3. |
 | [`examples/document-followers/`](examples/document-followers/) | One small ticket worked end to end, with the file each step writes: moving a document shouldn't lose its followers. |

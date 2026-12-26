@@ -20,7 +20,7 @@ A published playbook for ticket work across Claude and Codex: an orchestrator, C
 | `bin/` | The scripts (`review-gate.py`, `checks.py`, `round.py`, `ticket.py`, `outcomes.py`, `fieldrefs.py`, `raises.py`, `corpus-diff.py`) and their config (`gates.toml`, `checks.toml`). |
 | `bin/test_tools.py`, `bin/test_fieldrefs.py`, `bin/test_pipeline.py` | Self-check scripts for `bin/`. `TESTING.md` maps every check to what it covers. |
 | `cli/` | The `ratified` npm command (`index.mjs`: `init`, `update`, `doctor`, `demo`), the demo (`demo.mjs`, with its scripted agents), its tests (`test.mjs`) and the demo recording (`demo.tape`, `record-demo.sh`). `package.json` `files` lists what the package ships. |
-| `docs/` | `scratch-files.md` (scratch file formats) and `hosts.md` (Claude Code, T3 Code, Orca). |
+| `docs/` | `scratch-files.md` (scratch file formats), `hosts.md` (Claude Code, T3 Code, Orca) and `why-this-design.md` (the design lined up with Anthropic's multi-agent guide). |
 | `adapters/` | One folder per host. `pipeline.py` reads each one's `host.toml`. `orca/` also holds scripts for Orca hooks and automations. |
 | `examples/document-followers/` | One ticket worked end to end. The scripts wrote the ledger, `outcomes.csv`, `app-baseline.diff` and `pr.md`; the rest is written by hand. |
 | `eval/` | Evaluation harness (`run.py`, `worker.py`, `stats.py`, `fake_agent.py`), its tests in `eval/tests/`, and its cases in `eval/cases/`. |
@@ -90,6 +90,6 @@ Run these from the repository root. Each must succeed:
 - `TESTING.md`: what each check covers, how tests are isolated, and how to add one.
 - `ticket-workflow.md`: the playbook.
 - `delegation.md`: the delegation rules.
-- `docs/scratch-files.md`, `docs/hosts.md`.
+- `docs/scratch-files.md`, `docs/hosts.md`, `docs/why-this-design.md`.
 - `eval/README.md`: how to run and read the evaluation.
 - `examples/document-followers/README.md`: a worked ticket.
