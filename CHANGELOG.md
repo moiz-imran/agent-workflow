@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.1](https://github.com/moiz-imran/ratified/compare/v0.2.0...v0.2.1) (2026-12-26)
+
+
+### Bug Fixes
+
+* read the default branch from origin/HEAD and align docs with the code ([#37](https://github.com/moiz-imran/ratified/issues/37)) ([6c4d53c](https://github.com/moiz-imran/ratified/commit/6c4d53ce79afea214b661d0432190d37efe55930))
+
 ## [0.2.0](https://github.com/moiz-imran/ratified/compare/v0.1.0...v0.2.0) (2026-12-24)
 
 
